@@ -35,7 +35,7 @@ struct PRSTTask {
     double time = 0.0;
     std::map<std::string, std::string> options;
 
-    arithmetic::GWState* gwstate = nullptr;
+    arithmetic::ModelState* model_state = nullptr;
     double progress;
     double time_op;
     bool aborted = false;

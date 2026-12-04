@@ -44,27 +44,75 @@ public:
 
     std::optional<bool> AllFactors;
 
-    // GWState options
+    // Arithmetic options
 
-    int thread_count = 1;
-    int spin_threads = 1;
-    std::string instructions;
-    int next_fft_count = 0;
+    std::string Arithmetic = "gwnum";
+
+    int next_transform = 0;
     double safety_margin = 0;
     int force_mod_type = 0;
     bool information_only = false;
 
-    void configure(arithmetic::GWState& gwstate)
-    {
-        gwstate.thread_count = thread_count;
-        gwstate.next_fft_count = next_fft_count;
-        gwstate.safety_margin = safety_margin;
-        gwstate.force_mod_type = force_mod_type;
-        gwstate.spin_threads = spin_threads;
-        gwstate.instructions = instructions;
+    int thread_count = 1;
+    int spin_threads = 1;
+    std::string instructions;
 
-        gwstate.information_only = information_only;
-        gwstate.known_factors = 1;
+    int device_id = 0;
+
+    void configure(arithmetic::Arithmetic* arithmetic)
+    {
+        arithmetic->next_transform = next_transform;
+        arithmetic->safety_margin = safety_margin;
+        arithmetic->force_mod_type = force_mod_type;
+        arithmetic->information_only = information_only;
+
+        arithmetic::ArithmeticCPU* arithmeticCPU = dynamic_cast<arithmetic::ArithmeticCPU*>(arithmetic);
+        if (arithmeticCPU != nullptr)
+        {
+            arithmeticCPU->thread_count = thread_count;
+            arithmeticCPU->spin_threads = spin_threads;
+            arithmeticCPU->instructions = instructions;
+        }
+
+        arithmetic::ArithmeticGPU* arithmeticGPU = dynamic_cast<arithmetic::ArithmeticGPU*>(arithmetic);
+        if (arithmeticGPU != nullptr)
+        {
+            arithmeticGPU->device_id = device_id;
+        }
+    }
+
+    void test(arithmetic::Arithmetic* arithmetic)
+    {
+        arithmetic::ArithmeticCPU* arithmeticCPU = dynamic_cast<arithmetic::ArithmeticCPU*>(arithmetic);
+        if (arithmeticCPU == nullptr)
+        {
+            if (thread_count != 1)
+                printf("-t option ignored.\n");
+            if (spin_threads != 1)
+                printf("-spin option ignored.\n");
+            if (!instructions.empty())
+                printf("-cpu option ignored.\n");
+        }
+        if (arithmeticCPU != nullptr && !instructions.empty())
+        {
+            auto it = arithmeticCPU->instruction_list.begin();
+            for (; it != arithmeticCPU->instruction_list.end() && (*it) != instructions; it++);
+            if (it == arithmeticCPU->instruction_list.end())
+            {
+                printf("-cpu %s not supported. Available instructions:", instructions.data());
+                for (it = arithmeticCPU->instruction_list.begin(); it != arithmeticCPU->instruction_list.end(); it++)
+                    printf(" %s", it->data());
+                printf(".\n");
+                instructions.clear();
+            }
+        }
+
+        arithmetic::ArithmeticGPU* arithmeticGPU = dynamic_cast<arithmetic::ArithmeticGPU*>(arithmetic);
+        if (arithmeticGPU == nullptr)
+        {
+            if (device_id != 0)
+                printf("-gpu option ignored.\n");
+        }
     }
 };
 
@@ -86,8 +134,9 @@ public:
     std::string& result() { return _result; }
     bool finished() { return _success || _prime || !_res64.empty() || !_factor.empty() || !_result.empty(); }
 
-    static Run* create(InputNum& input, Options& options, Logging& logging, Proof* proof = nullptr);
-    virtual void run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging) = 0;
+    static Run* create(arithmetic::Arithmetic* arithmetic, InputNum& input, Options& options, Logging& logging, Proof* proof = nullptr);
+    virtual void run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging) = 0;
+
     void primality_result(Logging& logging);
     static void result_prime(InputNum& input, Logging& logging, double time);
     static void result_probable_prime(InputNum& input, Logging& logging, double time);

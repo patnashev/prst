@@ -2,8 +2,6 @@
 #include <cmath>
 #include <string.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "integer.h"
 #include "exception.h"
 #include "container.h"
@@ -307,12 +305,12 @@ Fermat::Fermat(int type, InputNum& input, Options& options, Logging& logging, Pr
         _task_fermat_simple->set_error_check(false, true);
 }
 
-void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
+void Fermat::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
-    run(gwstate, file_checkpoint, file_recoverypoint, logging, nullptr);
+    run(model_state, file_checkpoint, file_recoverypoint, logging, nullptr);
 }
 
-void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Proof* proof)
+void Fermat::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Proof* proof)
 {
     if (!_factor.empty())
         return;
@@ -326,7 +324,7 @@ void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file
     else if (type() == FERMAT)
         logging.info("Fermat probabilistic test of %s, a = %d, complexity = %d.\n", input.display_text().data(), _a, (int)logging.progress().cost_total());
     logging.report_param("a", _a);
-    if (gwstate.information_only)
+    if (_options.information_only)
         throw TaskAbortException();
     logging.set_prefix(input.display_text() + " ");
 
@@ -338,14 +336,14 @@ void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file
             tail = _a*_a;
         else
         {
-            _task_tail_simple->init_giant(&input, &gwstate, &logging, ak);
+            _task_tail_simple->init_giant(&input, model_state, &logging, ak);
             _task_tail_simple->run();
             tail = std::move(*_task_tail_simple->result());
         }
         tail_check = ak;
         try
         {
-            tail_check.inv(*gwstate.N);
+            tail_check.inv(model_state->N());
         }
         catch (const NoInverseException& ex)
         {
@@ -355,7 +353,7 @@ void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file
             logging.result_save(input.input_text() + " is not prime, divisible by " + factor + ".\n");
             return;
         }
-        _task_tail_simple->init_giant(&input, &gwstate, &logging, tail_check);
+        _task_tail_simple->init_giant(&input, model_state, &logging, tail_check);
         _task_tail_simple->run();
         tail_check = std::move(*_task_tail_simple->result());
         if (input.c() < 1)
@@ -364,20 +362,20 @@ void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file
 
     StrongCheckMultipointExp* taskCheck = dynamic_cast<StrongCheckMultipointExp*>(_task.get());
     if (taskCheck != nullptr && taskCheck->smooth())
-        taskCheck->init_smooth(&input, &gwstate, &file_checkpoint, &file_recoverypoint, &logging, std::move(tail), std::move(tail_check));
+        taskCheck->init_smooth(&input, model_state, &file_checkpoint, &file_recoverypoint, &logging, std::move(tail), std::move(tail_check));
     else if (taskCheck != nullptr)
-        taskCheck->init_small(&input, &gwstate, &file_checkpoint, &file_recoverypoint, &logging, _a, std::move(tail));
+        taskCheck->init_small(&input, model_state, &file_checkpoint, &file_recoverypoint, &logging, _a, std::move(tail));
     else if (_task->smooth())
-        _task->init_smooth(&input, &gwstate, &file_checkpoint, &logging, std::move(tail));
+        _task->init_smooth(&input, model_state, &file_checkpoint, &logging, std::move(tail));
     else
-        _task->init_small(&input, &gwstate, &file_checkpoint, &logging, _a, std::move(tail));
+        _task->init_small(&input, model_state, &file_checkpoint, &logging, _a, std::move(tail));
     if (proof != nullptr)
-        proof->init_state(_task.get(), gwstate, input, logging, _a);
+        proof->init_state(_task.get(), model_state, input, logging, _a);
     if (_task->smooth() && _task->state() == nullptr)
     {
         if (_task_ak_simple)
         {
-            _task_ak_simple->init_giant(&input, &gwstate, &logging, std::move(ak));
+            _task_ak_simple->init_giant(&input, model_state, &logging, std::move(ak));
             _task_ak_simple->run();
             ak = std::move(*_task_ak_simple->result());
         }
@@ -401,7 +399,7 @@ void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file
 
     if (_task_fermat_simple)
     {
-        _task_fermat_simple->init_giant(&input, &gwstate, &logging, *_task->result());
+        _task_fermat_simple->init_giant(&input, model_state, &logging, *_task->result());
         _task_fermat_simple->run();
         if (*_task_fermat_simple->result() == 1)
             _success = true;
@@ -411,7 +409,7 @@ void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file
     if (type() == PROTH)
     {
         *_task->result() += 1;
-        if (*_task->result() == 0 || *_task->result() == *gwstate.N)
+        if (*_task->result() == 0 || *_task->result() == model_state->N())
             _prime = true;
         else
             _res64 = _task->result()->to_res64();
@@ -432,7 +430,7 @@ void Fermat::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file
         primality_result(logging);
 
     if (proof != nullptr)
-        proof->run(gwstate, logging, _success ? nullptr : _task->result());
+        proof->run(model_state, logging, _success ? nullptr : _task->result());
 
     if (type() != POCKLINGTON)
     {

@@ -2,22 +2,16 @@
 #include <algorithm>
 #include <string.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
-#include "integer.h"
-
 #include "order.h"
+#include "integer.h"
 
 using namespace arithmetic;
 
-Order::Order(InputNum& input, Options& options, Logging& logging) : Run("Order", input, options)
+Order::Order(Arithmetic* arithmetic, InputNum& input, Options& options, Logging& logging) : Run("Order", input, options)
 {
     _factors = input.factors();
     Giant ga = options.OrderA->value();
-    create_tasks(ga, logging, false);
-
-    if (_task && ga <= GWMULBYCONST_MAX)
-        logging.report_param("maxmulbyconst", (int)ga.data()[0]);
+    create_tasks(arithmetic, ga, logging, false);
 
     _fingerprint = File::unique_fingerprint(input.fingerprint(), std::to_string(options.OrderA->fingerprint()));
 }
@@ -49,7 +43,7 @@ MultipointExp* Order::create_smooth_task(arithmetic::Giant& base, int power)
     return task;
 }
 
-void Order::create_tasks(Giant& a, Logging& logging, bool restart)
+void Order::create_tasks(Arithmetic* arithmetic, Giant& a, Logging& logging, bool restart)
 {
     bool CheckStrong = _options.CheckStrong ? _options.CheckStrong.value() : true;
     int checks = _options.StrongCount ? _options.StrongCount.value() : 16;
@@ -89,12 +83,18 @@ void Order::create_tasks(Giant& a, Logging& logging, bool restart)
         _task.reset();
     else
     {
-        if (CheckStrong && a <= GWMULBYCONST_MAX)
+        if (CheckStrong && a <= arithmetic->max_max_const_mulby())
+        {
             _task.reset(new FastLiCheckExp(exp, exp.bitlen() > 100 ? checks : 1));
+            logging.report_param("maxmulbyconst", (int)a.data()[0]);
+        }
         else if (CheckStrong)
             _task.reset(new LiCheckExp(exp, exp.bitlen() > 100 ? checks : 1));
-        else if (a <= GWMULBYCONST_MAX)
+        else if (a <= arithmetic->max_max_const_mulby())
+        {
             _task.reset(new FastExp(exp));
+            logging.report_param("maxmulbyconst", (int)a.data()[0]);
+        }
         else
             _task.reset(new SlidingWindowExp(exp));
         logging.progress().add_stage(_task->cost());
@@ -128,11 +128,11 @@ bool Order::on_point(int index, BaseExp::State* state)
     return false;
 }
 
-void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
+void Order::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
     Giant ga = _options.OrderA->value();
     logging.info("Computing multiplicative order of %s modulo prime %s.\n", _options.OrderA->display_text().data(), input.display_text().data());
-    if (gwstate.information_only)
+    if (_options.information_only)
         throw TaskAbortException();
     logging.set_prefix("ord(" + _options.OrderA->display_text() + ") mod " + input.display_text() + " ");
 
@@ -145,13 +145,13 @@ void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
         {
             logging.info("raising to power %s.\n", _task_exp_str.data());
             if (FastExp* task = dynamic_cast<FastExp*>(_task.get()))
-                task->init(&input, &gwstate, nullptr, &logging, ga.data()[0]);
+                task->init(&input, model_state, nullptr, &logging, ga.data()[0]);
             if (SlidingWindowExp* task = dynamic_cast<SlidingWindowExp*>(_task.get()))
-                task->init(&input, &gwstate, nullptr, &logging, ga);
+                task->init(&input, model_state, nullptr, &logging, ga);
             if (FastLiCheckExp* task = dynamic_cast<FastLiCheckExp*>(_task.get()))
-                task->init(&input, &gwstate, nullptr, nullptr, &logging, ga.data()[0]);
+                task->init(&input, model_state, nullptr, nullptr, &logging, ga.data()[0]);
             else if (LiCheckExp* task = dynamic_cast<LiCheckExp*>(_task.get()))
-                    task->init(&input, &gwstate, nullptr, nullptr, &logging, ga);
+                    task->init(&input, model_state, nullptr, nullptr, &logging, ga);
 
             _task->run();
             sub_val = *_task->result();
@@ -174,9 +174,9 @@ void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
             }
             logging.info("raising to power %s^%d.\n", task_smooth->b().to_string().data(), task_smooth->points().back());
             if (GerbiczCheckExp* task = dynamic_cast<GerbiczCheckExp*>(task_smooth.get()))
-                task->init(&input, &gwstate, nullptr, nullptr, &logging);
+                task->init(&input, model_state, nullptr, nullptr, &logging);
             else
-                task_smooth->init_smooth(&input, &gwstate, nullptr, &logging);
+                task_smooth->init_smooth(&input, model_state, nullptr, &logging);
             if (task_smooth->state() == nullptr)
                 task_smooth->init_state(new BaseExp::StateValue(0, sub_val));
 
@@ -203,13 +203,13 @@ void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
             for (auto it = _factors.begin(); it != _factors.end(); it++)
                 if (it->second > _sub)
                     it->second -= _sub;
-            create_tasks(ga, logging, true);
+            create_tasks(model_state->arithmetic(), ga, logging, true);
             continue;
         }
 
         logging.info("computing order for each factor.\n");
 
-        _task_check->init_giant(&input, &gwstate, &logging, std::move(sub_val));
+        _task_check->init_giant(&input, model_state, &logging, std::move(sub_val));
         _task_check->run();
         sub_val = std::move(_task_check->X0());
         if (*_task_check->result() != 1)
@@ -224,7 +224,7 @@ void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
             auto it = _factors.begin();
             for (; it != _factors.end() && it->first != factor.b; it++);
 
-            factor.task_sub->init_giant(&input, &gwstate, &logging, std::move(sub_val));
+            factor.task_sub->init_giant(&input, model_state, &logging, std::move(sub_val));
             factor.task_sub->run();
             sub_val = std::move(factor.task_sub->X0());
 
@@ -241,7 +241,7 @@ void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
             int ord = factor.ord;
             for (int i = 0; i < factor.n && cur_val != 1; i++, ord++)
             {
-                factor.task_factor->init_giant(&input, &gwstate, &logging, std::move(cur_val));
+                factor.task_factor->init_giant(&input, model_state, &logging, std::move(cur_val));
                 factor.task_factor->run();
                 cur_val = std::move(*factor.task_factor->result());
             }
@@ -258,7 +258,7 @@ void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
         }
 
         if (!_factors.empty())
-            create_tasks(ga, logging, true);
+            create_tasks(model_state->arithmetic(), ga, logging, true);
     }
 
     Giant order_div;
@@ -302,7 +302,7 @@ void Order::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
 
 FermatDivisor::FermatDivisor(InputNum& input, Options& options, Logging& logging) : Order("FermatDivisor", input, options)
 {
-    GWASSERT(input.factors()[0].first == 2);
+    RUNASSERT(input.factors()[0].first == 2);
     
     int limit = options.Divides == "F" ? 2 : options.DividesLimit ? options.DividesLimit.value() : 12;
     for (int i = 2; i <= limit; i++)
@@ -338,7 +338,7 @@ void FermatDivisor::create_task(Logging& logging, Base& base)
     }
 }
 
-void FermatDivisor::run_task(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Base& base)
+void FermatDivisor::run_task(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Base& base)
 {
     while (base.task)
     {
@@ -347,9 +347,9 @@ void FermatDivisor::run_task(arithmetic::GWState& gwstate, File& file_checkpoint
 
         logging.info("raising %s to power 2^%d.\n", base.str.data(), base.power);
         if (GerbiczCheckExp* taskCheck = dynamic_cast<GerbiczCheckExp*>(base.task.get()))
-            taskCheck->init(&input, &gwstate, checkpoint, recoverypoint, &logging);
+            taskCheck->init(&input, model_state, checkpoint, recoverypoint, &logging);
         else
-            base.task->init_smooth(&input, &gwstate, checkpoint, &logging);
+            base.task->init_smooth(&input, model_state, checkpoint, &logging);
         if (base.task->state() == nullptr)
             base.task->init_state(new BaseExp::StateValue(0, base.base));
 
@@ -382,21 +382,21 @@ void FermatDivisor::run_task(arithmetic::GWState& gwstate, File& file_checkpoint
     }
 }
 
-void FermatDivisor::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
+void FermatDivisor::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
     int limit = _options.Divides == "F" ? 2 : _options.DividesLimit ? _options.DividesLimit.value() : 12;
     if (limit > 2)
         logging.info("Searching for %s numbers with base up to %d and prime factor %s.\n", _options.Divides.data(), limit, input.display_text().data());
     else
         logging.info("Searching for %s numbers with prime factor %s.\n", _options.Divides.data(), input.display_text().data());
-    if (gwstate.information_only)
+    if (_options.information_only)
         throw TaskAbortException();
     logging.set_prefix("(" + _options.Divides + " div " + input.display_text() + ") ");
 
     _result.clear();
-    Giant Nm1 = *gwstate.N;
+    Giant Nm1 = model_state->N();
     Nm1 -= 1;
-    Product Pr(&input, &gwstate, &logging);
+    Product Pr(&input, model_state, &logging);
     for (int b = 2; b <= limit; b++)
     {
         Base& base = _bases[b - 2];
@@ -429,11 +429,11 @@ void FermatDivisor::run(arithmetic::GWState& gwstate, File& file_checkpoint, Fil
         }
         if (base.sub_val.empty() || base.sub_val == 1)
         {
-            run_task(gwstate, file_checkpoint, file_recoverypoint, logging, base);
+            run_task(model_state, file_checkpoint, file_recoverypoint, logging, base);
 
             _task_check.reset(new CarefulExp(base.exp));
             _task_check->set_error_check(false, true);
-            _task_check->init_giant(&input, &gwstate, &logging, std::move(base.sub_val));
+            _task_check->init_giant(&input, model_state, &logging, std::move(base.sub_val));
             _task_check->run();
             base.sub_val = std::move(_task_check->X0());
             base.val = std::move(*_task_check->result());
@@ -468,7 +468,7 @@ void FermatDivisor::run(arithmetic::GWState& gwstate, File& file_checkpoint, Fil
     {
         for (int a = 3; a <= limit; a++)
             for (int b = 2; b < a; b++)
-                if (gcd(a, b) == 1 && gcd(perfect_power(a), perfect_power(b)) == 1 && (_bases[a - 2].val == _bases[b - 2].val || _bases[a - 2].val + _bases[b - 2].val == *gwstate.N))
+                if (gcd(a, b) == 1 && gcd(perfect_power(a), perfect_power(b)) == 1 && (_bases[a - 2].val == _bases[b - 2].val || _bases[a - 2].val + _bases[b - 2].val == model_state->N()))
                 {
                     Base& base_a = (_bases[a - 2].power <= _bases[b - 2].power ? _bases[a - 2] : _bases[b - 2]);
                     Base& base_b = (_bases[a - 2].power <= _bases[b - 2].power ? _bases[b - 2] : _bases[a - 2]);
@@ -484,23 +484,23 @@ void FermatDivisor::run(arithmetic::GWState& gwstate, File& file_checkpoint, Fil
                     Giant b_val = base_b.sub_val;
 
                     int ord = base_b.power;
-                    for (; ord < input.factors()[0].second && a_val + b_val != *gwstate.N; ord++)
+                    for (; ord < input.factors()[0].second && a_val + b_val != model_state->N(); ord++)
                     {
                         a_val = Pr.mul(a_val, a_val);
                         b_val = Pr.mul(b_val, b_val);
                     }
 
-                    if (a_val + b_val != *gwstate.N)
+                    if (a_val + b_val != model_state->N())
                     {
                         Base base(b);
-                        base.base.inv(*gwstate.N);
+                        base.base.inv(model_state->N());
                         base.base *= a;
-                        base.base %= (*gwstate.N);
+                        base.base %= (model_state->N());
                         base.str = std::to_string(a) + "/" + std::to_string(b);
 
                         logging.report_param("base_" + base.str, base_b.power);
                         create_task(logging, base);
-                        run_task(gwstate, file_checkpoint, file_recoverypoint, logging, base);
+                        run_task(model_state, file_checkpoint, file_recoverypoint, logging, base);
                         ord = base.power;
                         b_val = std::move(base.sub_val);
 

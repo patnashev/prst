@@ -3,8 +3,6 @@
 #include <string.h>
 #include <iostream>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "arithmetic.h"
 #include "exception.h"
 #include "config.h"
@@ -183,7 +181,6 @@ int boinc_main(int argc, char *argv[])
 
     bow_init();
     Task::DISK_WRITE_TIME = bow_get_checkpoint_seconds(Task::DISK_WRITE_TIME);
-    print_banner();
 
     BoincLogging logging;
 
@@ -192,14 +189,17 @@ int boinc_main(int argc, char *argv[])
 
     Config cnfg;
     cnfg.ignore("-boinc")
+        .value_string("-arithmetic", ' ', options.Arithmetic)
+        .check("-arithmetic", options.Arithmetic, " ")
         .value_number("-t", 0, options.thread_count, 1, 256)
         .value_number("-t", ' ', options.thread_count, 1, 256)
         .value_number("--nthreads", ' ', options.thread_count, 1, 256)  // alias for '-t', set by Boinc
         .value_number("-spin", ' ', options.spin_threads, 0, 256)
-        .value_enum("-cpu", ' ', options.instructions, Enum<std::string>().add("SSE2", "SSE2").add("AVX", "AVX").add("FMA3", "FMA3").add("AVX512F", "AVX512F"))
-        .value_number("-fft", '+', options.next_fft_count, 0, 5)
+        .value_string("-cpu", ' ', options.instructions)
+        .value_number("-gpu", ' ', options.device_id)
+        .value_number("-fft", '+', options.next_transform, 0, 5)
         .group("-fft")
-            .value_number("+", 0, options.next_fft_count, 0, 5)
+            .value_number("+", 0, options.next_transform, 0, 5)
             .value_number("safety", ' ', options.safety_margin, -10.0, 10.0)
             .check("generic", options.force_mod_type, 1)
             .end()
@@ -264,11 +264,21 @@ int boinc_main(int argc, char *argv[])
             })
         .parse_args(argc, argv);
 
+    print_banner(options.Arithmetic);
+
     if (input.empty())
     {
         printf("No input.\n");
         return PRST_EXIT_FAILURE;
     }
+
+    Arithmetic* arithmetic = Arithmetic::get(options.Arithmetic);
+    if (arithmetic == nullptr)
+    {
+        Arithmetic::print_arithmetics();
+        return PRST_EXIT_FAILURE;
+    }
+    options.test(arithmetic);
 
     uint32_t fingerprint = input.fingerprint();
     std::string filename_suffix;
@@ -328,17 +338,17 @@ int boinc_main(int argc, char *argv[])
     File file_checkpoint(filename_prefix + filename_suffix + ".ckpt", fingerprint);
     File file_recoverypoint(filename_prefix + filename_suffix + ".rcpt", fingerprint);
 
-    GWState gwstate;
-    options.configure(gwstate);
-    logging.progress().configure(gwstate);
-    input.setup(gwstate);
-    logging.info("Using %s.\n", gwstate.fft_description.data());
+    options.configure(arithmetic);
+    logging.progress().configure(arithmetic);
+    std::unique_ptr<ModelState> model_state(arithmetic->create_state());
+    input.setup(model_state.get());
+    logging.info("Using %s.\n", model_state->description().data());
 
     bool failed = false;
     try
     {
         logging.progress().time_init(bow_get_starting_elapsed_time());
-        run->run(gwstate, file_checkpoint, file_recoverypoint, logging);
+        run->run(model_state.get(), file_checkpoint, file_recoverypoint, logging);
         file_progress.clear();
     }
     catch (const TaskAbortException&)
@@ -346,7 +356,7 @@ int boinc_main(int argc, char *argv[])
         failed = true;
     }
 
-    gwstate.done();
+    model_state->done();
 
     if (!failed)             bow_finish(PRST_EXIT_NORMAL);   // Boinc task completed, or exit(0) in standalone mode
     if (!Task::abort_flag()) bow_finish(PRST_EXIT_FAILURE);   // Failed and it's NOT a Ctrl-C (or quit request), abort Boinc job

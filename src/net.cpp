@@ -3,8 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "md5.h"
 #include "task.h"
 #include "exception.h"
@@ -52,10 +50,10 @@ void NetLogging::report_progress()
 
 void NetLogging::progress_save()
 {
-    if (_net.task()->gwstate != nullptr && progress().param_int("fft_len") != _net.task()->gwstate->fft_length)
+    if (_net.task()->model_state != nullptr && progress().param_int("fft_len") != _net.task()->model_state->transform_length())
     {
-        report_param("fft_desc", _net.task()->gwstate->fft_description);
-        report_param("fft_len", _net.task()->gwstate->fft_length);
+        report_param("fft_desc", _net.task()->model_state->description());
+        report_param("fft_len", _net.task()->model_state->transform_length());
     }
     _net.task()->progress = progress().progress_total();
     _net.task()->time = progress().time_total();
@@ -387,9 +385,12 @@ int net_main(int argc, char *argv[])
 
     Config cnfg;
     cnfg.ignore("-net")
+        .value_string("-arithmetic", ' ', options.Arithmetic)
+        .check("-arithmetic", options.Arithmetic, " ")
         .value_number("-t", ' ', options.thread_count, 1, 256)
         .value_number("-spin", ' ', options.spin_threads, 0, 256)
-        .value_enum("-cpu", ' ', options.instructions, Enum<std::string>().add("SSE2", "SSE2").add("AVX", "AVX").add("FMA3", "FMA3").add("AVX512F", "AVX512F"))
+        .value_string("-cpu", ' ', options.instructions)
+        .value_number("-gpu", ' ', options.device_id)
         .value_string("-i", ' ', worker_id)
         .group("-time")
             .value_number("write", ' ', disk_write_time, 1, INT_MAX)
@@ -398,7 +399,7 @@ int net_main(int argc, char *argv[])
             .end()
         .value_enum("-log", ' ', log_level, Enum<int>().add("debug", Logging::LEVEL_DEBUG).add("info", Logging::LEVEL_INFO).add("warning", Logging::LEVEL_WARNING).add("error", Logging::LEVEL_ERROR))
         .check_code("-v", [&] {
-                print_banner();
+                print_banner(options.Arithmetic);
                 exit(PRST_EXIT_NORMAL);
             })
         .value_code("-ini", ' ', [&](const char* param) {
@@ -423,6 +424,14 @@ int net_main(int argc, char *argv[])
         printf("Usage: PRST -net -i <WorkerID> http://<host>:<port>/api/\n");
         return PRST_EXIT_NORMAL;
     }
+
+    Arithmetic* arithmetic = Arithmetic::get(options.Arithmetic);
+    if (arithmetic == nullptr)
+    {
+        Arithmetic::print_arithmetics();
+        return PRST_EXIT_FAILURE;
+    }
+    options.test(arithmetic);
 
     NetContext net(url, worker_id, log_level, net_log_level);
     Logging& logging = net.logging();
@@ -559,32 +568,32 @@ int net_main(int argc, char *argv[])
         File* file_checkpoint = files.emplace_back(new NetFile(net, "checkpoint", fingerprint)).get();
         File* file_recoverypoint = newFile("recoverypoint", fingerprint);
 
-        GWState gwstate;
-        options.configure(gwstate);
+        options.configure(arithmetic);
         if (net.task()->options.find("FFT_Increment") != net.task()->options.end())
-            gwstate.next_fft_count = std::stoi(net.task()->options["FFT_Increment"]);
+            arithmetic->next_transform = std::stoi(net.task()->options["FFT_Increment"]);
         if (net.task()->options.find("FFT_Safety") != net.task()->options.end())
-            gwstate.safety_margin = std::stod(net.task()->options["FFT_Safety"]);
-        logging.progress().configure(gwstate);
-        input.setup(gwstate);
-        logging.info("Using %s.\n", gwstate.fft_description.data());
-        logging.report_param("fft_desc", gwstate.fft_description);
-        logging.report_param("fft_len", gwstate.fft_length);
-        net.task()->gwstate = &gwstate;
+            arithmetic->next_transform = std::stod(net.task()->options["FFT_Safety"]);
+        logging.progress().configure(arithmetic);
+        std::unique_ptr<ModelState> model_state(arithmetic->create_state());
+        input.setup(model_state.get());
+        logging.info("Using %s.\n", model_state->description().data());
+        logging.report_param("fft_desc", model_state->description());
+        logging.report_param("fft_len", model_state->transform_length());
+        net.task()->model_state = model_state.get();
 
         try
         {
             if (proof)
-                static_cast<Fermat*>(run.get())->run(gwstate, *file_checkpoint, *file_recoverypoint, logging, proof.get());
+                static_cast<Fermat*>(run.get())->run(model_state.get(), *file_checkpoint, *file_recoverypoint, logging, proof.get());
             else
-                run->run(gwstate, *file_checkpoint, *file_recoverypoint, logging);
+                run->run(model_state.get(), *file_checkpoint, *file_recoverypoint, logging);
         }
         catch (const TaskAbortException&)
         {
         }
 
-        gwstate.done();
-        net.task()->gwstate = nullptr;
+        model_state->done();
+        net.task()->model_state = nullptr;
 
         net.upload_wait();
         if (net.task()->aborted)

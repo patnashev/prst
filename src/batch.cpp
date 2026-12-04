@@ -7,8 +7,6 @@
 #include <string.h>
 #include <iostream>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "arithmetic.h"
 #include "exception.h"
 #include "config.h"
@@ -48,13 +46,16 @@ int batch_main(int argc, char *argv[])
 
     Config cnfg;
     cnfg.ignore("-batch")
+        .value_string("-arithmetic", ' ', options.Arithmetic)
+        .check("-arithmetic", options.Arithmetic, " ")
         .value_number("-t", 0, options.thread_count, 1, 256)
         .value_number("-t", ' ', options.thread_count, 1, 256)
         .value_number("-spin", ' ', options.spin_threads, 0, 256)
-        .value_enum("-cpu", ' ', options.instructions, Enum<std::string>().add("SSE2", "SSE2").add("AVX", "AVX").add("FMA3", "FMA3").add("AVX512F", "AVX512F"))
-        .value_number("-fft", '+', options.next_fft_count, 0, 5)
+        .value_string("-cpu", ' ', options.instructions)
+        .value_number("-gpu", ' ', options.device_id)
+        .value_number("-fft", '+', options.next_transform, 0, 5)
         .group("-fft")
-            .value_number("+", 0, options.next_fft_count, 0, 5)
+            .value_number("+", 0, options.next_transform, 0, 5)
             .value_number("safety", ' ', options.safety_margin, -10.0, 10.0)
             .check("generic", options.force_mod_type, 1)
             .check("info", options.information_only, true)
@@ -193,6 +194,14 @@ int batch_main(int argc, char *argv[])
         return PRST_EXIT_NORMAL;
     }
 
+    Arithmetic* arithmetic = Arithmetic::get(options.Arithmetic);
+    if (arithmetic == nullptr)
+    {
+        Arithmetic::print_arithmetics();
+        return PRST_EXIT_FAILURE;
+    }
+    options.test(arithmetic);
+
     Logging logging_batch(log_batch_level);
     if (!log_file.empty())
         logging_batch.file_log(log_file);
@@ -316,7 +325,7 @@ int batch_main(int argc, char *argv[])
                 logging_batch.info("%s, Trial division test.\n", run_name.data());
             logging.info("Trial division test of %s.\n", input.display_text().data());
             auto factors = input.factorize_small();
-            GWASSERT(!factors.empty());
+            RUNASSERT(!factors.empty());
             if (factors[0] == input.value() || (factors[0] == 0 && factors.size() == 1))
                 Run::result_prime(input, logging, 0);
             else
@@ -345,7 +354,7 @@ int batch_main(int argc, char *argv[])
         file_progress.hash = false;
         logging.file_progress(&file_progress);
 
-        std::unique_ptr<Run> run(Run::create(input, options, logging));
+        std::unique_ptr<Run> run(Run::create(arithmetic, input, options, logging));
         if (!run)
             continue;
         if (batch_name != "stdin")
@@ -357,17 +366,17 @@ int batch_main(int argc, char *argv[])
         File file_checkpoint(filename_prefix + filename_suffix + ".ckpt", fingerprint);
         File file_recoverypoint(filename_prefix + filename_suffix + ".rcpt", fingerprint);
 
-        GWState gwstate;
-        options.configure(gwstate);
-        logging.progress().configure(gwstate);
-        input.setup(gwstate);
-        logging.info("Using %s.\n", gwstate.fft_description.data());
+        options.configure(arithmetic);
+        logging.progress().configure(arithmetic);
+        std::unique_ptr<ModelState> model_state(arithmetic->create_state());
+        input.setup(model_state.get());
+        logging.info("Using %s.\n", model_state->description().data());
 
         success = false;
         bool failed = false;
         try
         {
-            run->run(gwstate, file_checkpoint, file_recoverypoint, logging);
+            run->run(model_state.get(), file_checkpoint, file_recoverypoint, logging);
             success = run->success();
             file_progress.clear();
         }
@@ -377,7 +386,7 @@ int batch_main(int argc, char *argv[])
                 failed = true;
         }
 
-        gwstate.done();
+        model_state->done();
 
         if (success)
         {

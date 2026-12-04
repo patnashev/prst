@@ -64,17 +64,17 @@ public:
     std::vector<std::pair<arithmetic::Giant, int>>& giants() { return _giants; }
     std::vector<std::tuple<int, int, int>>& primes() { return _primes; }
 
-    void init(InputNum* input, arithmetic::GWState* gwstate, File* checkpoint, Logging* logging, bool negativeQ)
+    void init(InputNum* input, arithmetic::ModelState* model_state, File* checkpoint, Logging* logging, bool negativeQ)
     {
         _negativeQ = negativeQ;
-        init(input, gwstate, checkpoint, logging);
+        init(input, model_state, checkpoint, logging);
     }
     template<class T>
-    void init(InputNum* input, arithmetic::GWState* gwstate, File* checkpoint, Logging* logging, T&& P, bool negativeQ)
+    void init(InputNum* input, arithmetic::ModelState* model_state, File* checkpoint, Logging* logging, T&& P, bool negativeQ)
     {
         _P = std::forward<T>(P);
         _negativeQ = negativeQ;
-        init(input, gwstate, checkpoint, logging);
+        init(input, model_state, checkpoint, logging);
         if (state() == nullptr)
             init_state(new State(0, 0, _P, true));
     }
@@ -87,7 +87,7 @@ public:
     bool result_parity() override { return state() == nullptr || state()->parity(); }
 
 protected:
-    void init(InputNum* input, arithmetic::GWState* gwstate, File* checkpoint, Logging* logging);
+    void init(InputNum* input, arithmetic::ModelState* model_state, File* checkpoint, Logging* logging);
     void setup() override;
     void release() override;
     void execute() override;
@@ -137,11 +137,11 @@ public:
 
     private:
         int _recovery;
-        arithmetic::SerializedGWNum _Vn;
-        arithmetic::SerializedGWNum _Vn1;
+        arithmetic::SerializedModel _Vn;
+        arithmetic::SerializedModel _Vn1;
         bool _Vparity;
-        arithmetic::SerializedGWNum _U;
-        arithmetic::SerializedGWNum _V;
+        arithmetic::SerializedModel _U;
+        arithmetic::SerializedModel _V;
         bool _parity;
     };
 
@@ -154,11 +154,11 @@ public:
     }
 
     template<class T>
-    void init(InputNum* input, arithmetic::GWState* gwstate, File* file, File* file_recovery, Logging* logging, T&& P, bool negativeQ)
+    void init(InputNum* input, arithmetic::ModelState* model_state, File* file, File* file_recovery, Logging* logging, T&& P, bool negativeQ)
     {
         _P = std::forward<T>(P);
         _negativeQ = negativeQ;
-        init(input, gwstate, file, file_recovery, logging);
+        init(input, model_state, file, file_recovery, logging);
     }
     void init_state(State* state);
 
@@ -173,7 +173,7 @@ public:
     arithmetic::Giant& exp() { return _exp; }
 
 protected:
-    void init(InputNum* input, arithmetic::GWState* gwstate, File* file, File* file_recovery, Logging* logging);
+    void init(InputNum* input, arithmetic::ModelState* model_state, File* file, File* file_recovery, Logging* logging);
     void write_state() override;
     void setup() override;
     void release() override;
@@ -209,8 +209,8 @@ public:
     template<class T>
     LucasUVMulFast(T&& exp, int count) : LucasUVMul(std::forward<T>(exp), count) { }
 
-    void init(InputNum* input, arithmetic::GWState* gwstate, File* file, File* file_recovery, Logging* logging, int P, bool negativeQ)
+    void init(InputNum* input, arithmetic::ModelState* model_state, File* file, File* file_recovery, Logging* logging, int P, bool negativeQ)
     {
-        LucasUVMul::init(input, gwstate, file, file_recovery, logging, P, negativeQ);
+        LucasUVMul::init(input, model_state, file, file_recovery, logging, P, negativeQ);
     }
 };

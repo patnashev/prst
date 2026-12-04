@@ -1,7 +1,6 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "gwnum.h"
 #include "file.h"
 #include "md5.h"
 #include "inputnum.h"

@@ -146,6 +146,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\..\framework\arithmetic\arithmetic.cpp" />
+    <ClCompile Include="..\..\Framework\arithmetic\arith_gwnum.cpp" />
+    <ClCompile Include="..\..\Framework\arithmetic\arith_ref.cpp" />
     <ClCompile Include="..\..\framework\arithmetic\giant.cpp" />
     <ClCompile Include="..\..\framework\arithmetic\group.cpp" />
     <ClCompile Include="..\..\framework\arithmetic\integer.cpp" />
@@ -173,6 +175,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\framework\arithmetic\arithmetic.h" />
+    <ClInclude Include="..\..\Framework\arithmetic\arith_gwnum.h" />
+    <ClInclude Include="..\..\Framework\arithmetic\arith_ref.h" />
     <ClInclude Include="..\..\framework\arithmetic\exception.h" />
     <ClInclude Include="..\..\framework\arithmetic\field.h" />
     <ClInclude Include="..\..\framework\arithmetic\giant.h" />

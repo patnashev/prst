@@ -3,12 +3,15 @@
 //#define BOINC
 //#define NETPRST
 
-#define PRST_VERSION "14.1"
-#define VERSION_BUILD "1903"
+#define PRST_VERSION "15.0"
+#define VERSION_BUILD "1989"
 
-inline void print_banner()
+inline void print_banner(const std::string& arithmetic_name)
 {
-    printf("PRST version " PRST_VERSION "." VERSION_BUILD ", GWnum library version " GWNUM_VERSION);
+    printf("PRST version " PRST_VERSION "." VERSION_BUILD);
+    arithmetic::Arithmetic* arithmetic = arithmetic::Arithmetic::get(arithmetic_name);
+    if (arithmetic != nullptr)
+        printf(", %s", arithmetic->version().data());
 #ifdef GMP
     arithmetic::GMPArithmetic* gmp = dynamic_cast<arithmetic::GMPArithmetic*>(&arithmetic::GiantsArithmetic::default_arithmetic());
     if (gmp != nullptr)

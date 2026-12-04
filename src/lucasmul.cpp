@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <string.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "lucasmul.h"
 #include "integer.h"
 
@@ -13,8 +11,8 @@ using namespace arithmetic;
 void LucasVMul::done()
 {
     InputTask::done();
-    if (_gwstate->need_mod())
-        _gwstate->mod(*result(), *result());
+    if (_model_state->need_mod())
+        _model_state->mod(*result(), *result());
 }
 
 int LucasVMulFast::mul_prime(int prime, int n, int index)
@@ -82,9 +80,9 @@ void LucasVMulFast::progress_init()
     }
 }
 
-void LucasVMulFast::init(InputNum* input, GWState* gwstate, File* file, Logging* logging)
+void LucasVMulFast::init(InputNum* input, ModelState* model_state, File* file, Logging* logging)
 {
-    InputTask::init(input, gwstate, file, nullptr, logging, 0);
+    InputTask::init(input, model_state, file, nullptr, logging, 0);
     if (_error_check && !_carefully)
         _logging->info("max roundoff check enabled.\n");
     State* state = read_state<State>(file);
@@ -113,8 +111,8 @@ void LucasVMulFast::init_state(State* state)
     _logging->progress().update(progress(), 0);
     if (state->index() > 0 || _state->iteration() > 0)
         _logging->info("restarting at %.1f%%.\n", 100.0*progress());
-    if (result() != nullptr && _gwstate->need_mod())
-        _gwstate->mod(*result(), *result());
+    if (result() != nullptr && _model_state->need_mod())
+        _model_state->mod(*result(), *result());
 }
 
 void LucasVMulFast::setup()
@@ -133,9 +131,9 @@ void LucasVMulFast::execute()
         return;
 
     int i;
-    LucasVArithmetic lucas(_carefully ? gw().carefully() : gw(), _negativeQ);
+    LucasVArithmetic lucas(_carefully ? model()->carefully() : model(), _negativeQ);
 
-    GWASSERT(state() != nullptr);
+    RUNASSERT(state() != nullptr);
     LucasV Vn(lucas, state()->V(), state()->parity());
     LucasV Vn1(lucas);
 
@@ -143,7 +141,7 @@ void LucasVMulFast::execute()
     i = state()->iteration();
 
     if (!_carefully && index == 0 && i == 0)
-        gwset_carefully_count(gw().gwdata(), 30);
+        model()->state()->set_next_ops_carefully(30);
 
     while (index < _giants.size())
     {
@@ -189,9 +187,9 @@ void LucasUVMul::Gerbicz_params(int iters, int& L, int &L2)
         }
 }
 
-void LucasUVMul::init(InputNum* input, GWState* gwstate, File* file, File* file_recovery, Logging* logging)
+void LucasUVMul::init(InputNum* input, ModelState* model_state, File* file, File* file_recovery, Logging* logging)
 {
-    InputTask::init(input, gwstate, file, read_state<StrongCheckState>(file), logging, _exp.bitlen());
+    InputTask::init(input, model_state, file, read_state<StrongCheckState>(file), logging, _exp.bitlen());
     _state_update_period = MULS_PER_STATE_UPDATE/2;
     _logging->info("Gerbicz-Li check enabled, L2 = %d*%d.\n", _L, _L2/_L);
     _logging->report_param("L", _L);
@@ -223,8 +221,8 @@ void LucasUVMul::init_state(State* state)
     _logging->progress().update(progress(), 0);
     if (_state->iteration() > 0)
         _logging->info("restarting at %.1f%%.\n", 100.0*_state->iteration()/iterations());
-    if (result() != nullptr && _gwstate->need_mod())
-        _gwstate->mod(*result(), *result());
+    if (result() != nullptr && _model_state->need_mod())
+        _model_state->mod(*result(), *result());
 }
 
 void LucasUVMul::write_state()
@@ -237,14 +235,14 @@ void LucasUVMul::write_state()
 void LucasUVMul::setup()
 {
     if (!_arithmetic)
-        _arithmetic.reset(new LucasUVArithmetic(gw(), _P, _negativeQ));
+        _arithmetic.reset(new LucasUVArithmetic(model(), _P, _negativeQ));
     if (!_X)
         _X.reset(new LucasUV(arithmetic()));
     if (!_R)
         _R.reset(new LucasUV(arithmetic()));
     if (!_D)
         _D.reset(new LucasUV(arithmetic()));
-    GWASSERT(arithmetic().max_small() > 0);
+    RUNASSERT(arithmetic().max_small() > 0);
     for (_W = 2; (1 << _W) - 1 <= arithmetic().max_small(); _W++);
     _logging->debug("W = %d\n", _W);
 }
@@ -273,8 +271,8 @@ void LucasUVMul::execute()
 //#define DEBUG_INDEX(x) x
 #define DEBUG_INDEX(x)
 
-    arithmetic().set_gw(gw().carefully());
-    LucasVArithmetic lucas(gw(), _negativeQ);
+    arithmetic().set_model(model()->carefully());
+    LucasVArithmetic lucas(model(), _negativeQ);
     LucasV Vn(lucas);
     LucasV Vn1(lucas);
     DEBUG_INDEX(iX = 0);
@@ -296,7 +294,7 @@ void LucasUVMul::execute()
         state0->to_Lucas(Vn, Vn1);
         DEBUG_INDEX(iR = 0);
         arithmetic().init(Vn, Vn1, R());
-        if (Vn.V() != 2 || (gw().popg() = Vn1.V()) != _P || R().U() != 0 || R().V() != 1)
+        if (Vn.V() != 2 || (tmp = Vn1.V()) != _P || R().U() != 0 || R().V() != 1)
         {
             _logging->warning("Value initialization error.\n");
             throw TaskRestartException();
@@ -331,7 +329,7 @@ void LucasUVMul::execute()
     }
     bool Dinit = (i >= first && pos%_L2 != 0);
 
-    lucas.set_gw(i < 30 || pos <= 30 ? gw().carefully() : gw());
+    lucas.set_model(i < 30 || pos <= 30 ? model()->carefully() : model());
 
     while (i < iterations())
     {
@@ -342,32 +340,32 @@ void LucasUVMul::execute()
         for (j = (i < first ? first - i : _L - (i - first)%_L) - 1; j >= 0; j--, i++, commit_execute<StrongCheckState>(i, state()->iteration(), Vn, Vn1, D()))
         {
             if (i == 30)
-                lucas.set_gw(gw());
+                lucas.set_model(model());
             if (pos + j == 30)
-                lucas.set_gw(gw().carefully());
+                lucas.set_model(model()->carefully());
             if (tmp.bit(j))
             {
                 DEBUG_INDEX(iX <<= 1);
                 DEBUG_INDEX(iX += 1);
                 if (V1)
-                    lucas.add(Vn1, Vn, *V1, Vn, GWMUL_STARTNEXTFFT_IF(!is_last(i)));
+                    lucas.add(Vn1, Vn, *V1, Vn, ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i)));
                 else
-                    lucas.add(Vn1, Vn, intP, Vn, GWMUL_STARTNEXTFFT_IF(!is_last(i)));
-                lucas.dbl(Vn1, Vn1, GWMUL_STARTNEXTFFT_IF(!is_last(i) && j > 0));
+                    lucas.add(Vn1, Vn, intP, Vn, ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i)));
+                lucas.dbl(Vn1, Vn1, ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i) && j > 0));
             }
             else
             {
                 if (V1)
-                    lucas.add(Vn1, Vn, *V1, Vn1, GWMUL_STARTNEXTFFT_IF(!is_last(i) && j > 0));
+                    lucas.add(Vn1, Vn, *V1, Vn1, ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i) && j > 0));
                 else
-                    lucas.add(Vn1, Vn, intP, Vn1, GWMUL_STARTNEXTFFT_IF(!is_last(i) && j > 0));
+                    lucas.add(Vn1, Vn, intP, Vn1, ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i) && j > 0));
                 DEBUG_INDEX(iX <<= 1);
-                lucas.dbl(Vn, Vn, GWMUL_STARTNEXTFFT_IF(!is_last(i)));
+                lucas.dbl(Vn, Vn, ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i)));
             }
             if (j > 0)
                 continue;
 
-            arithmetic().set_gw(lucas.gw());
+            arithmetic().set_model(lucas.model());
             arithmetic().init(Vn, Vn1, X());
             if (pos%_L2 == 0)
                 break;
@@ -375,7 +373,7 @@ void LucasUVMul::execute()
             {
                 bool last = ((pos - _L)%_L2 == 0);
                 DEBUG_INDEX(iD += iX);
-                arithmetic().add(D(), X(), D(), GWMUL_STARTNEXTFFT_IF(!is_last(i) && !last) | (last ? LucasUVArithmetic::LUCASADD_OPTIMIZE : 0));
+                arithmetic().add(D(), X(), D(), ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i) && !last) | (last ? LucasUVArithmetic::LUCASADD_OPTIMIZE : 0));
             }
             else
             {
@@ -396,7 +394,7 @@ void LucasUVMul::execute()
             DEBUG_INDEX(tmp = iX);
 
             _logging->debug("performing Gerbicz-Li check at %d,%d.\n", i, pos);
-            arithmetic().set_gw(gw().carefully());
+            arithmetic().set_model(model()->carefully());
 
             naf_w.clear();
             get_NAF_W(_W, s, naf_w, false);
@@ -452,8 +450,8 @@ void LucasUVMul::execute()
                 D() = X();
             }
             DEBUG_INDEX(iD -= iR);
-            DEBUG_INDEX(GWASSERT(iD == 0));
-            gw().carefully().sub(D().V(), R().V(), D().V(), 0);
+            DEBUG_INDEX(RUNASSERT(iD == 0));
+            model()->carefully()->sub(D().V(), R().V(), D().V(), 0);
             if (D().V() != 0 || (R().U() == 0 && R().V() == 0))
             {
                 _logging->warning("Gerbicz-Li check failed at %.1f%%.\n", 100.0*i/iterations());

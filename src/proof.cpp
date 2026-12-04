@@ -2,7 +2,6 @@
 #include <cmath>
 #include <string.h>
 
-#include "gwnum.h"
 #include "cpuid.h"
 #include "proof.h"
 #include "md5.h"
@@ -204,7 +203,7 @@ void Proof::init_files(File* file_point, File* file_product, File* file_cert)
     _file_cert = file_cert;
 }
 
-void Proof::init_state(MultipointExp* task, arithmetic::GWState& gwstate, InputNum& input, Logging& logging, int a)
+void Proof::init_state(MultipointExp* task, arithmetic::ModelState* model_state, InputNum& input, Logging& logging, int a)
 {
     std::unique_ptr<BaseExp::StateValue> state(new BaseExp::StateValue());
     std::unique_ptr<BaseExp::StateSerialized> state_serialized(new BaseExp::StateSerialized());
@@ -220,7 +219,7 @@ void Proof::init_state(MultipointExp* task, arithmetic::GWState& gwstate, InputN
             double timer = getHighResTimer();
             Giant tmp;
             tmp = a;
-            tmp.arithmetic().powermod(tmp, input.gk(), *gwstate.N, tmp);
+            tmp.arithmetic().powermod(tmp, input.gk(), model_state->N(), tmp);
             if (tmp != state->value())
             {
                 logging.error("invalid a^k.\n");
@@ -306,7 +305,7 @@ bool Proof::on_point(int index, BaseExp::State* state, Logging& logging)
 {
     if (index > _count)
         return false;
-    GWASSERT(index < _count || dynamic_cast<BaseExp::StateValue*>(state) != nullptr);
+    RUNASSERT(index < _count || dynamic_cast<BaseExp::StateValue*>(state) != nullptr);
     if (!_file_points[index]->write(*state))
     {
         logging.error("Write to %s failed.\n", _file_points[index]->filename().data());
@@ -317,11 +316,11 @@ bool Proof::on_point(int index, BaseExp::State* state, Logging& logging)
     return true;
 }
 
-void Proof::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
+void Proof::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
     if (op() == SAVE)
     {
-        _fermat->run(gwstate, file_checkpoint, file_recoverypoint, logging, this);
+        _fermat->run(model_state, file_checkpoint, file_recoverypoint, logging, this);
         _success = _fermat->success();
         _prime = _fermat->prime();
         _res64 = _fermat->res64();
@@ -337,7 +336,7 @@ void Proof::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
     }
     if (op() == BUILD)
     {
-        _fermat->run(gwstate, file_checkpoint, file_recoverypoint, logging, this);
+        _fermat->run(model_state, file_checkpoint, file_recoverypoint, logging, this);
 
         if (_container)
             _container->close();
@@ -362,7 +361,7 @@ void Proof::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
         return;
 
     logging.info("Verifying certificate of %s, complexity = %d.\n", input.display_text().data(), (int)logging.progress().cost_total());
-    if (gwstate.information_only)
+    if (_options.information_only)
         exit(PRST_EXIT_NORMAL);
     logging.set_prefix(input.display_text() + " ");
 
@@ -370,9 +369,9 @@ void Proof::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
     {
         LiCheckExp* taskCheck = dynamic_cast<LiCheckExp*>(_task.get());
         if (taskCheck != nullptr)
-            taskCheck->init(&input, &gwstate, &file_checkpoint, &file_recoverypoint, &logging, std::move(_r_0));
+            taskCheck->init(&input, model_state, &file_checkpoint, &file_recoverypoint, &logging, std::move(_r_0));
         else
-            task->init_giant(&input, &gwstate, &file_checkpoint, &logging, std::move(_r_0));
+            task->init_giant(&input, model_state, &file_checkpoint, &logging, std::move(_r_0));
         if (task->state() == nullptr)
         {
             if (_taskA)
@@ -383,13 +382,13 @@ void Proof::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
                     Giant inv_r;
                     try
                     {
-                        inv_r = inv(_r_count, *gwstate.N);
+                        inv_r = inv(_r_count, model_state->N());
                     }
                     catch (const NoInverseException&) { }
-                    taskACheck->init(&input, &gwstate, nullptr, nullptr, &logging, std::move(task->X0()), std::move(_r_count), std::move(inv_r));
+                    taskACheck->init(&input, model_state, nullptr, nullptr, &logging, std::move(task->X0()), std::move(_r_count), std::move(inv_r));
                 }
                 else
-                    _taskA->init_giant(&input, &gwstate, nullptr, &logging, std::move(task->X0()), std::move(_r_count));
+                    _taskA->init_giant(&input, model_state, nullptr, &logging, std::move(task->X0()), std::move(_r_count));
                 _taskA->run();
                 logging.progress().next_stage();
                 task->X0() = std::move(_taskA->X0());
@@ -406,9 +405,9 @@ void Proof::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
     {
         GerbiczCheckExp* taskCheck = dynamic_cast<GerbiczCheckExp*>(_task.get());
         if (taskCheck != nullptr)
-            taskCheck->init(&input, &gwstate, &file_checkpoint, &file_recoverypoint, &logging);
+            taskCheck->init(&input, model_state, &file_checkpoint, &file_recoverypoint, &logging);
         else
-            task->init_smooth(&input, &gwstate, &file_checkpoint, &logging);
+            task->init_smooth(&input, model_state, &file_checkpoint, &logging);
         if (task->state() == nullptr)
         {
             task->init_state(new BaseExp::StateValue(0, std::move(_r_count)));
@@ -429,11 +428,11 @@ void Proof::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_
     file_recoverypoint.clear();
 }
 
-void Proof::run(arithmetic::GWState& gwstate, Logging& logging, Giant* X)
+void Proof::run(arithmetic::ModelState* model_state, Logging& logging, Giant* X)
 {
     if (_taskRoot && X != nullptr)
     {
-        _taskRoot->init_giant(&input, &gwstate, &logging, std::move(*X));
+        _taskRoot->init_giant(&input, model_state, &logging, std::move(*X));
         _taskRoot->run();
         if (*_taskRoot->result() == 1)
         {
@@ -445,7 +444,7 @@ void Proof::run(arithmetic::GWState& gwstate, Logging& logging, Giant* X)
     if (taskSave != nullptr)
     {
         logging.set_prefix(input.display_text() + " ");
-        taskSave->init(&input, &gwstate, &logging, this);
+        taskSave->init(&input, model_state, &logging, this);
         taskSave->run();
         logging.set_prefix("");
         logging.progress().next_stage();
@@ -459,7 +458,7 @@ void Proof::run(arithmetic::GWState& gwstate, Logging& logging, Giant* X)
     if (taskBuild != nullptr)
     {
         logging.set_prefix(input.display_text() + " ");
-        taskBuild->init(&input, &gwstate, &logging, this);
+        taskBuild->init(&input, model_state, &logging, this);
         taskBuild->run();
         logging.set_prefix("");
         logging.progress().next_stage();
@@ -485,9 +484,9 @@ double Proof::cost()
     return 0;
 }
 
-void ProofSave::init(InputNum* input, arithmetic::GWState* gwstate, Logging* logging, Proof* proof)
+void ProofSave::init(InputNum* input, arithmetic::ModelState* model_state, Logging* logging, Proof* proof)
 {
-    InputTask::init(input, gwstate, nullptr, nullptr, logging, proof->count());
+    InputTask::init(input, model_state, nullptr, nullptr, logging, proof->count());
     _state_update_period = 0;
     _logging->set_prefix(input->display_text() + " ");
     _proof = proof;
@@ -535,14 +534,14 @@ void make_prime(Giant& g, int limit = 1000)
     }
 }
 
-void exp_gw(GWArithmetic& gw, Giant& exp, GWNum& X, GWNum& X0, int options)
+void exp_gw(ModelArithmetic* model, Giant& exp, NumModel& X, NumModel& X0, int options)
 {
     int len = exp.bitlen() - 1;
     for (int bit = 0; bit < len; bit++)
     {
-        gw.square(X, X, options);
+        model->square(X, X, options);
         if (exp.bit(len - bit - 1))
-            gw.mul(X0, X, X, options);
+            model->mul(X0, X, X, options);
     }
 }
 
@@ -552,10 +551,10 @@ void ProofSave::execute()
     Proof::Product product;
     BaseExp::StateValue state_v;
     BaseExp::StateSerialized state_s;
-    GWNum Y(gw());
-    GWNum D(gw());
-    GWNum T(gw());
-    std::vector<GWNum> tree;
+    NumModel Y(model());
+    NumModel D(model());
+    NumModel T(model());
+    std::vector<NumModel> tree;
     std::vector<Giant> h;
     uint32_t fingerprint = _input->fingerprint();
 
@@ -582,16 +581,16 @@ void ProofSave::execute()
         {
             if (i == 0)
             {
-                _proof->read_point(_proof->count()/2, &state_v, &state_s, *_logging)->to_GWNum(D);
+                _proof->read_point(_proof->count()/2, &state_v, &state_s, *_logging)->to_NumModel(D);
             }
             else
             {
                 while (tree.size() < i)
-                    tree.emplace_back(gw());
+                    tree.emplace_back(model());
                 for (j = 0; j < (1 << i); j++)
                 {
                     k = (1 + j*2) << (t - i - 1);
-                    _proof->read_point(k, &state_v, &state_s, *_logging)->to_GWNum(D);
+                    _proof->read_point(k, &state_v, &state_s, *_logging)->to_NumModel(D);
 
                     for (k = 1; k <= i; k++)
                     {
@@ -599,13 +598,13 @@ void ProofSave::execute()
                             throw TaskAbortException();
                         if ((j & (1 << (k - 1))) == 0)
                         {
-                            gw().fft(D, tree[i - k]);
+                            model()->transform(D, tree[i - k]);
                             break;
                         }
                         else
                         {
-                            exp_gw(gw(), h[i - k], T = tree[i - k], tree[i - k], GWMUL_STARTNEXTFFT);
-                            gw().mul(T, D, D, GWMUL_STARTNEXTFFT_IF(j + 1 != (1 << i) || k != i));
+                            exp_gw(model(), h[i - k], T = tree[i - k], tree[i - k], ModelFlags::START_NEXT_TRANSFORM);
+                            model()->mul(T, D, D, ModelFlags::START_NEXT_TRANSFORM_IF(j + 1 != (1 << i) || k != i));
                         }
                     }
                 }
@@ -626,18 +625,18 @@ void ProofSave::execute()
         hash_giants(fingerprint, state()->Y(), product.value(), h[i]);
         make_prime(h[i]);
 
-        gw().fft(D, D);
-        exp_gw(gw(), h[i], D, T = D, GWMUL_STARTNEXTFFT);
-        gw().mul(D, Y, Y, 0);
+        model()->transform(D, D);
+        exp_gw(model(), h[i], D, T = D, ModelFlags::START_NEXT_TRANSFORM);
+        model()->mul(D, Y, Y, 0);
     }
     tree.clear();
 
     done();
 }
 
-void ProofBuild::init(InputNum* input, arithmetic::GWState* gwstate, Logging* logging, Proof* proof)
+void ProofBuild::init(InputNum* input, arithmetic::ModelState* model_state, Logging* logging, Proof* proof)
 {
-    InputTask::init(input, gwstate, nullptr, nullptr, logging, proof->depth() + (security() ? 1 : 0));
+    InputTask::init(input, model_state, nullptr, nullptr, logging, proof->depth() + (security() ? 1 : 0));
     _state_update_period = 1;
     _logging->set_prefix(input->display_text() + " ");
     if (security())
@@ -661,10 +660,10 @@ void ProofBuild::execute()
 {
     int M, t, i, j, k;
     Proof::Product product;
-    GWNum X(gw());
-    GWNum Y(gw());
-    GWNum D(gw());
-    GWNum T(gw());
+    NumModel X(model());
+    NumModel Y(model());
+    NumModel D(model());
+    NumModel T(model());
     Giant exp;
     int len = 0;
     Giant a_power;
@@ -725,11 +724,11 @@ void ProofBuild::execute()
             exp *= _input->gb();
         if (M%2 != 0 && _proof->Li())
             exp *= 2;
-        exp_gw(gw().carefully(), exp, X, T = X, 0);
-        gw().carefully().mul(D, X, X, 0);
+        exp_gw(model()->carefully(), exp, X, T = X, 0);
+        model()->carefully()->mul(D, X, X, 0);
 
-        exp_gw(gw().carefully(), h[i], D, T = D, 0);
-        gw().carefully().mul(D, Y, Y, 0);
+        exp_gw(model()->carefully(), h[i], D, T = D, 0);
+        model()->carefully()->mul(D, Y, Y, 0);
     }
 
     D = _proof->r_0();
@@ -741,10 +740,10 @@ void ProofBuild::execute()
         exp.arithmetic().rnd(exp, 64);
         make_prime(exp, 1000000);
 
-        exp_gw(gw().carefully(), exp, X, T = X, 0);
-        exp_gw(gw().carefully(), exp, Y, T = Y, 0);
+        exp_gw(model()->carefully(), exp, X, T = X, 0);
+        exp_gw(model()->carefully(), exp, Y, T = Y, 0);
         if (_proof->Li())
-            exp_gw(gw().carefully(), exp, D, T = D, 0);
+            exp_gw(model()->carefully(), exp, D, T = D, 0);
 
         commit_execute<Proof::State>(t + 1, X, Y, a_power, h);
     }

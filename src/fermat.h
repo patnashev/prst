@@ -20,8 +20,8 @@ public:
     Fermat(int type, InputNum& input, Options& options, Logging& logging, Proof* proof);
     virtual ~Fermat() { }
 
-    void run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
-    virtual void run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Proof* proof);
+    void run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
+    virtual void run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Proof* proof);
 
     int type() { return _type; }
     int a() { return _a; }

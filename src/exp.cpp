@@ -3,8 +3,6 @@
 #include <iostream>
 #include <string.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "exp.h"
 #include "exception.h"
 
@@ -66,12 +64,12 @@ BaseExp::State* BaseExp::State::cast(bool value, std::unique_ptr<TaskState>& sta
     return cast_state;
 }
 
-void CarefulExp::init(InputNum* input, GWState* gwstate, Logging* logging)
+void CarefulExp::init(InputNum* input, ModelState* model_state, Logging* logging)
 {
-    GWASSERT(!smooth());
-    GWASSERT(_x0 != 0 || !_X0.empty());
-    GWASSERT(_x0 <= (uint32_t)gwstate->maxmulbyconst);
-    BaseExp::init(input, gwstate, nullptr, nullptr, logging, _exp.bitlen() - 1 + (!_tail.empty() ? 1 : 0));
+    RUNASSERT(!smooth());
+    RUNASSERT(_x0 != 0 || !_X0.empty());
+    RUNASSERT(_x0 <= (uint32_t)model_state->arithmetic()->max_const_mulby);
+    BaseExp::init(input, model_state, nullptr, nullptr, logging, _exp.bitlen() - 1 + (!_tail.empty() ? 1 : 0));
     _state_update_period = MULS_PER_STATE_UPDATE*2/3;
     if (_exp == 1 && _x0 > 0)
         set_state<StateValue>(0, _x0);
@@ -87,12 +85,12 @@ void CarefulExp::execute()
     int i, len;
 
     len = _exp.bitlen() - 1;
-    GWNum X0(gw());
+    NumModel X0(model());
     if (!_X0.empty())
         X0 = _X0;
     if (_x0 > 0)
-        gw().setmulbyconst(_x0);
-    GWNum X(gw());
+        model()->state()->set_const_mulby(_x0);
+    NumModel X(model());
     if (state() == nullptr)
     {
         i = 0;
@@ -104,19 +102,19 @@ void CarefulExp::execute()
     else
     {
         i = state()->iteration();
-        state()->to_GWNum(X);
+        state()->to_NumModel(X);
     }
     for (; i < len; i++, commit_execute(i, X))
     {
-        gw().carefully().square(X, X, (_x0 > 0 && _exp.bit(len - i - 1) ? GWMUL_MULBYCONST : 0));
+        model()->carefully()->square(X, X, ModelFlags::CONST_MULBY_IF(_x0 > 0 && _exp.bit(len - i - 1)));
         if (!_X0.empty() && _exp.bit(len - i - 1))
-            gw().carefully().mul(X, X0, X, 0);
+            model()->carefully()->mul(X, X0, X, 0);
     }
     if (i < iterations())
     {
-        GWNum T(gw());
+        NumModel T(model());
         T = _tail;
-        gw().carefully().mul(T, X, X, 0);
+        model()->carefully()->mul(T, X, X, 0);
         i++;
         commit_execute(i, X);
     }
@@ -124,12 +122,12 @@ void CarefulExp::execute()
     done();
 }
 
-void MultipointExp::init(InputNum* input, GWState* gwstate, File* file, Logging* logging)
+void MultipointExp::init(InputNum* input, ModelState* model_state, File* file, Logging* logging)
 {
-    GWASSERT(smooth() || _x0 != 0 || !_X0.empty());
-    GWASSERT(!smooth() || (_x0 == 0 && _X0.empty()));
-    GWASSERT(_x0 <= (uint32_t)gwstate->maxmulbyconst);
-    BaseExp::init(input, gwstate, file, nullptr, logging, _points.back().pos + (!_tail.empty() ? 1 : 0));
+    RUNASSERT(smooth() || _x0 != 0 || !_X0.empty());
+    RUNASSERT(!smooth() || (_x0 == 0 && _X0.empty()));
+    RUNASSERT(_x0 <= (uint32_t)model_state->arithmetic()->max_const_mulby);
+    BaseExp::init(input, model_state, file, nullptr, logging, _points.back().pos + (!_tail.empty() ? 1 : 0));
     _state_update_period = MULS_PER_STATE_UPDATE;
     if (smooth() && b() != 2)
         _state_update_period = (int)(_state_update_period/log2(b()));
@@ -160,13 +158,13 @@ void MultipointExp::init_state(State* state)
 void MultipointExp::setup()
 {
     if (!_X)
-        _X.reset(new GWNum(gw()));
+        _X.reset(new NumModel(model()));
     if (!smooth() && !_X0.empty() && _U.empty())
     {
         X() = _X0;
-        gwset_carefully_count(gw().gwdata(), 30);
+        model()->state()->set_next_ops_carefully(30);
         slide_init(_exp.bitlen() - 1);
-        std::vector<arithmetic::GWNum> U;
+        std::vector<arithmetic::NumModel> U;
         U.swap(_U);
         commit_setup();
         U.swap(_U);
@@ -192,7 +190,7 @@ void MultipointExp::execute()
 
     len = _exp.bitlen() - 1;
     if (_x0 > 0)
-        gw().setmulbyconst(_x0);
+        model()->state()->set_const_mulby(_x0);
     if (state() == nullptr && !smooth())
     {
         i = 0;
@@ -207,12 +205,12 @@ void MultipointExp::execute()
     }
     else
     {
-        GWASSERT(state() != nullptr);
+        RUNASSERT(state() != nullptr);
         i = state()->iteration();
-        state()->to_GWNum(X());
+        state()->to_NumModel(X());
     }
     if (i < 30)
-        gwset_carefully_count(gw().gwdata(), 30 - i);
+        model()->state()->set_next_ops_carefully(30 - i);
 
     for (next_point = 0; next_point < _points.size() && i >= _points[next_point].pos; next_point++);
     for (; next_point < _points.size(); next_point++)
@@ -221,7 +219,7 @@ void MultipointExp::execute()
         {
             for (; i < _points[next_point].pos; i++)
             {
-                (i < iterations() - 30 ? gw() : gw().carefully()).square(X(), X(), (!smooth() && _exp.bit(len - i - 1) ? GWMUL_MULBYCONST : 0) | GWMUL_STARTNEXTFFT_IF(!is_last(i) && i + 1 != _points[next_point].pos));
+                (i < iterations() - 30 ? model() : model()->carefully())->square(X(), X(), ModelFlags::CONST_MULBY_IF(!smooth() && _exp.bit(len - i - 1)) | ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i) && i + 1 != _points[next_point].pos));
                 if (i + 1 != _points[next_point].pos)
                     commit_execute(i + 1, X());
             }
@@ -261,9 +259,9 @@ void MultipointExp::execute()
     }
     if (i < iterations())
     {
-        GWNum T(gw());
+        NumModel T(model());
         T = _tail;
-        gw().carefully().mul(T, X(), X(), 0);
+        model()->carefully()->mul(T, X(), X(), 0);
         i++;
         commit_execute(i, X());
     }
@@ -278,15 +276,15 @@ int MultipointExp::slide_init(int len)
 
     _U.reserve((size_t)1 << (W - 1));
     if (_U.size() <= 0)
-        _U.emplace_back(gw());
+        _U.emplace_back(model());
     swap(_U[0], X());
     if (W > 1)
-        gw().square(_U[0], X(), GWMUL_STARTNEXTFFT);
+        model()->square(_U[0], X(), ModelFlags::START_NEXT_TRANSFORM);
     for (int i = 1; i < (1 << (W - 1)); i++)
     {
         if (_U.size() <= i)
-            _U.emplace_back(gw());
-        gw().mul(X(), _U[i - 1], _U[i], GWMUL_FFT_S1 | GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
+            _U.emplace_back(model());
+        model()->mul(X(), _U[i - 1], _U[i], ModelFlags::ARG1_TRANSFORM | ModelFlags::ARG2_TRANSFORM | ModelFlags::START_NEXT_TRANSFORM);
     }
     return W;
 }
@@ -302,7 +300,7 @@ void MultipointExp::slide(const arithmetic::Giant& exp, int start, int end, bool
     {
         if (exp.bit(i) == 0)
         {
-            gw().square(X(), X(), GWMUL_STARTNEXTFFT_IF(i > len - end));
+            model()->square(X(), X(), ModelFlags::START_NEXT_TRANSFORM_IF(i > len - end));
             i--;
         }
         else
@@ -315,13 +313,13 @@ void MultipointExp::slide(const arithmetic::Giant& exp, int start, int end, bool
 
             while (i >= j)
             {
-                gw().square(X(), X(), GWMUL_STARTNEXTFFT);
+                model()->square(X(), X(), ModelFlags::START_NEXT_TRANSFORM);
                 ui <<= 1;
                 ui += exp.bit(i) ? 1 : 0;
                 i--;
             }
 
-            gw().mul(_U[ui/2], X(), X(), GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT_IF(i > len - end));
+            model()->mul(_U[ui/2], X(), X(), ModelFlags::ARG1_TRANSFORM | ModelFlags::START_NEXT_TRANSFORM_IF(i > len - end));
         }
         if (commit && i >= len - end)
             commit_execute(len - i - 1, X());
@@ -421,13 +419,13 @@ double StrongCheckMultipointExp::cost()
     }
 }
 
-void StrongCheckMultipointExp::init(InputNum* input, GWState* gwstate, File* file, File* file_recovery, Logging* logging)
+void StrongCheckMultipointExp::init(InputNum* input, ModelState* model_state, File* file, File* file_recovery, Logging* logging)
 {
-    GWASSERT(smooth() || _x0 != 0 || !_X0.empty());
-    GWASSERT(!smooth() || (_x0 == 0 && _X0.empty()));
-    GWASSERT(_x0 <= (uint32_t)gwstate->maxmulbyconst);
-    GWASSERT(_points.back().pos > 0);
-    BaseExp::init(input, gwstate, file, read_state<StrongCheckState>(file), logging, _points.back().pos + (!_tail.empty() ? 1 : 0));
+    RUNASSERT(smooth() || _x0 != 0 || !_X0.empty());
+    RUNASSERT(!smooth() || (_x0 == 0 && _X0.empty()));
+    RUNASSERT(_x0 <= (uint32_t)model_state->arithmetic()->max_const_mulby);
+    RUNASSERT(_points.back().pos > 0);
+    BaseExp::init(input, model_state, file, read_state<StrongCheckState>(file), logging, _points.back().pos + (!_tail.empty() ? 1 : 0));
     _state_update_period = MULS_PER_STATE_UPDATE;
     if (smooth() && b() != 2)
         _state_update_period = (int)(_state_update_period/log2(b()));
@@ -478,9 +476,9 @@ void StrongCheckMultipointExp::setup()
 {
     MultipointExp::setup();
     if (!_R)
-        _R.reset(new GWNum(gw()));
+        _R.reset(new NumModel(model()));
     if (!_D)
-        _D.reset(new GWNum(gw()));
+        _D.reset(new NumModel(model()));
 }
 
 void StrongCheckMultipointExp::release()
@@ -505,11 +503,11 @@ void StrongCheckMultipointExp::execute()
     State* tmp_state;
 
     len = _exp.bitlen() - 1;
-    GWNum X0(gw());
+    NumModel X0(model());
     if (!_X0.empty())
         X0 = _X0;
     if (_x0 > 0)
-        gw().setmulbyconst(_x0);
+        model()->state()->set_const_mulby(_x0);
     if (state() == nullptr && !smooth())
     {
         i = 0;
@@ -518,7 +516,7 @@ void StrongCheckMultipointExp::execute()
             state0 = new StateValue(0, _X0);
         if (_x0 > 0)
             state0 = new StateValue(0, _x0);
-        state0->to_GWNum(R());
+        state0->to_NumModel(R());
         tmp = R();
         if (tmp != state0->value())
         {
@@ -530,9 +528,9 @@ void StrongCheckMultipointExp::execute()
     }
     else
     {
-        GWASSERT(state() != nullptr);
+        RUNASSERT(state() != nullptr);
         i = state()->iteration();
-        state()->to_GWNum(R());
+        state()->to_NumModel(R());
     }
     if (state_check() == nullptr)
     {
@@ -546,7 +544,7 @@ void StrongCheckMultipointExp::execute()
         D() = state_check()->D();
     }
     if (i < 30)
-        gwset_carefully_count(gw().gwdata(), 30 - i);
+        model()->state()->set_next_ops_carefully(30 - i);
 
     for (next_point = 0; next_point < _points.size() && state()->iteration() >= _points[next_point].pos; next_point++);
     while (next_point < _points.size())
@@ -579,7 +577,7 @@ void StrongCheckMultipointExp::execute()
         {
             for (j = i - state()->iteration(); j < L2; j++, i++, Task::commit_execute<StrongCheckState>(i, state()->iteration(), X(), D()))
             {
-                (i < iterations() - 30 ? gw() : gw().carefully()).square(X(), X(), (!smooth() && _exp.bit(len - i - 1) ? GWMUL_MULBYCONST : 0) | GWMUL_STARTNEXTFFT_IF(!is_last(i) && i + 1 != _points[next_point].pos && j + 1 != L2));
+                (i < iterations() - 30 ? model() : model()->carefully())->square(X(), X(), ModelFlags::CONST_MULBY_IF(!smooth() && _exp.bit(len - i - 1)) | ModelFlags::START_NEXT_TRANSFORM_IF(!is_last(i) && i + 1 != _points[next_point].pos && j + 1 != L2));
                 if (j + 1 != L2 && i + 1 == _points[next_point].pos && !_points[next_point].check)
                 {
                     check();
@@ -596,12 +594,12 @@ void StrongCheckMultipointExp::execute()
                     next_point++;
                 }
                 if (j + 1 != L2 && (j + 1)%L == 0)
-                    gw().mul(X(), D(), D(), is_last(i) ? GWMUL_PRESERVE_S1 : (GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT_IF(j + 1 + L != L2)));
+                    model()->mul(X(), D(), D(), is_last(i) ? ModelFlags::ARG1_PRESERVE : (ModelFlags::ARG1_TRANSFORM | ModelFlags::START_NEXT_TRANSFORM_IF(j + 1 + L != L2)));
             }
         }
         else if (smooth())
         {
-            GWASSERT((i - state()->iteration())%L == 0);
+            RUNASSERT((i - state()->iteration())%L == 0);
             for (j = i - state()->iteration(); j < L2; j += L, i += L, Task::commit_execute<StrongCheckState>(i, state()->iteration(), X(), D()))
             {
                 if (last_power != L)
@@ -627,12 +625,12 @@ void StrongCheckMultipointExp::execute()
                     next_point++;
                 }
                 if (j + L != L2)
-                    gw().mul(X(), D(), D(), is_last(i + L - 1) ? GWMUL_PRESERVE_S1 : (GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT_IF(j + L + L != L2)));
+                    model()->mul(X(), D(), D(), is_last(i + L - 1) ? ModelFlags::ARG1_PRESERVE : (ModelFlags::ARG1_TRANSFORM | ModelFlags::START_NEXT_TRANSFORM_IF(j + L + L != L2)));
             }
         }
         else if(!_X0.empty())
         {
-            GWASSERT((i - state()->iteration())%L == 0);
+            RUNASSERT((i - state()->iteration())%L == 0);
             for (j = i - state()->iteration(); j < L2; j += L, i += L, Task::commit_execute<StrongCheckState>(i, state()->iteration(), X(), D()))
             {
                 if (i + L >= _points[next_point].pos && !_points[next_point].check)
@@ -655,7 +653,7 @@ void StrongCheckMultipointExp::execute()
                 else
                     slide(_exp, i, i + L, false);
                 if (j + L != L2)
-                    gw().mul(X(), D(), D(), is_last(i + L - 1) ? GWMUL_PRESERVE_S1 : (GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT_IF(j + L + L != L2)));
+                    model()->mul(X(), D(), D(), is_last(i + L - 1) ? ModelFlags::ARG1_PRESERVE : (ModelFlags::ARG1_TRANSFORM | ModelFlags::START_NEXT_TRANSFORM_IF(j + L + L != L2)));
             }
         }
         check();
@@ -669,19 +667,19 @@ void StrongCheckMultipointExp::execute()
         _logging->debug("performing Gerbicz%s check at %d,%d, L2 = %d*%d.\n", !smooth() ? "-Li" : "", next_check, i, L, L2/L);
         tmp_state = State::cast(i == _points[next_check].pos && _points[next_check].value, _tmp_state_recovery);
         tmp_state->set(i, X());
-        GWNum T(gw());
-        tmp_state->to_GWNum(T);
-        gw().carefully().mul(T, D(), X(), 0);
+        NumModel T(model());
+        tmp_state->to_NumModel(T);
+        model()->carefully()->mul(T, D(), X(), 0);
         swap(X(), D());
         if (smooth() && b() == 2)
         {
             for (j = 0; j < L; j++)
-                gw().carefully().square(X(), X(), 0);
+                model()->carefully()->square(X(), X(), 0);
         }
         else if (smooth())
         {
-            GWArithmetic* tmpgw = _gw;
-            _gw = &gw().carefully();
+            ModelArithmetic* tmpmodel = _model;
+            _model = model()->carefully();
             if (last_power != L)
             {
                 last_power = L;
@@ -689,7 +687,7 @@ void StrongCheckMultipointExp::execute()
                 exp.power(last_power);
             }
             sliding_window(exp);
-            _gw = tmpgw;
+            _model = tmpmodel;
         }
         if (!smooth())
         {
@@ -699,13 +697,13 @@ void StrongCheckMultipointExp::execute()
             {
                 tmp.arithmetic().shiftright(tmp, L, tmp2);
                 tmp.arithmetic().substr(tmp, 0, L, tmp);
-                GWNum TX(gw());
+                NumModel TX(model());
                 if (!_X0.empty())
                 {
                     TX = X0;
                     swap(TX, X());
                     //GWArithmetic* tmpgw = _gw;
-                    //_gw = &gw().carefully();
+                    //_gw = &model()->carefully();
                     slide(tmp2, 0, tmp2.bitlen() - 1, false);
                     //_gw = tmpgw;
                     swap(TX, X());
@@ -714,14 +712,14 @@ void StrongCheckMultipointExp::execute()
                 {
                     TX = _x0;
                     for (j = tmp2.bitlen() - 2; j >= 0; j--)
-                        gw().carefully().square(TX, TX, tmp2.bit(j) ? GWMUL_MULBYCONST : 0);
+                        model()->carefully()->square(TX, TX, ModelFlags::CONST_MULBY_IF(tmp2.bit(j)));
                 }
-                gw().carefully().mul(TX, X(), X(), 0);
+                model()->carefully()->mul(TX, X(), X(), 0);
             }
             if (!_X0.empty())
             {
                 //GWArithmetic* tmpgw = _gw;
-                //_gw = &gw().carefully();
+                //_gw = &model()->carefully();
                 tmp2 = 1;
                 tmp2 <<= L;
                 tmp += tmp2;
@@ -731,18 +729,18 @@ void StrongCheckMultipointExp::execute()
             if (_x0 > 0)
             {
                 for (j = L - 1; j >= 0; j--)
-                    gw().carefully().square(X(), X(), tmp.bit(j) ? GWMUL_MULBYCONST : 0);
+                    model()->carefully()->square(X(), X(), ModelFlags::CONST_MULBY_IF(tmp.bit(j)));
             }
         }
-        gw().carefully().mul(R(), X(), X(), 0);
-        gw().carefully().sub(X(), D(), X(), 0);
+        model()->carefully()->mul(R(), X(), X(), 0);
+        model()->carefully()->sub(X(), D(), X(), 0);
         swap(T, X());
         tmp = T;
-        if (_gwstate->need_mod() && dynamic_cast<StateValue*>(tmp_state))
-            _gwstate->mod(tmp, tmp);
+        if (_model_state->need_mod() && dynamic_cast<StateValue*>(tmp_state))
+            _model_state->mod(tmp, tmp);
         tmp2 = D();
-        if (_gwstate->need_mod() && dynamic_cast<StateValue*>(tmp_state))
-            _gwstate->mod(tmp2, tmp2);
+        if (_model_state->need_mod() && dynamic_cast<StateValue*>(tmp_state))
+            _model_state->mod(tmp2, tmp2);
         if (tmp != 0 || tmp2 == 0)
         {
             _logging->warning("Gerbicz%s check failed at %.1f%%.\n", !smooth() ? "-Li" : "", 100.0*i/iterations());
@@ -785,25 +783,25 @@ void StrongCheckMultipointExp::execute()
     if (i < iterations())
     {
         D() = _tail;
-        gw().carefully().mul(D(), R(), R(), 0);
+        model()->carefully()->mul(D(), R(), R(), 0);
         i++;
         tmp_state = State::cast(true, _tmp_state_recovery);
         tmp_state->set(i, R());
         if (!_tail_inv.empty())
         {
-            tmp_state->to_GWNum(R());
+            tmp_state->to_NumModel(R());
             D() = _tail_inv;
-            gw().carefully().mul(D(), R(), R(), 0);
+            model()->carefully()->mul(D(), R(), R(), 0);
             tmp = R();
-            if (_gwstate->need_mod())
-                _gwstate->mod(tmp, tmp);
+            if (_model_state->need_mod())
+                _model_state->mod(tmp, tmp);
             if (tmp != static_cast<StateValue*>(_state_recovery.get())->value())
             {
                 R() = _tail;
-                gw().carefully().mul(D(), R(), R(), 0);
+                model()->carefully()->mul(D(), R(), R(), 0);
                 tmp2 = R();
-                if (_gwstate->need_mod())
-                    _gwstate->mod(tmp2, tmp2);
+                if (_model_state->need_mod())
+                    _model_state->mod(tmp2, tmp2);
                 if (tmp2 != 1)
                 {
                     _logging->error("Tail calculation error.\n");

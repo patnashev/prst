@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <string.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "morrison.h"
 #include "integer.h"
 #include "pocklington.h"
@@ -168,11 +166,11 @@ Morrison::Morrison(InputNum& input, Options& options, Logging& logging) : Run("M
     logging.progress().add_stage(_task->cost());
 }
 
-void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
+void Morrison::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
     if (!_task)
         return;
-    Product Pr(&input, &gwstate, &logging);
+    Product Pr(&input, model_state, &logging);
 
     if (logging.progress().param_int("P") != 0)
         _P = logging.progress().param_int("P");
@@ -188,7 +186,7 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
     {
         if (restart)
         {
-            for (_P++; kronecker(_P*_P - (_negQ ? -4 : 4), *gwstate.N) == 1; _P++);
+            for (_P++; kronecker(_P*_P - (_negQ ? -4 : 4), model_state->N()) == 1; _P++);
             sP = std::to_string(_P);
 
             logging.report_param("P", sP);
@@ -205,7 +203,7 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
         Giant tmp;
         tmp = _P*4;
         tmp *= _P*_P - (_negQ ? -4 : 4);
-        tmp.gcd(*gwstate.N);
+        tmp.gcd(model_state->N());
         if (tmp != 1)
         {
             _factor = std::move(tmp);
@@ -215,17 +213,17 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
         logging.set_prefix("");
         logging.info("%s%s of %s, P = %d, Q = %d, complexity = %d.\n", restart ? "Restarting " : "", _name.data(), input.display_text().data(), _P, _negQ ? -1 : 1, (int)logging.progress().cost_total());
         logging.set_prefix(input.display_text() + " ");
-        if (gwstate.information_only)
+        if (_options.information_only)
             throw TaskAbortException();
         restart = true;
 
         checkpoint = file_checkpoint.add_child(sP, File::unique_fingerprint(file_checkpoint.fingerprint(), sP));
         if (dynamic_cast<LucasVMulFast*>(_task.get()) != nullptr)
-            dynamic_cast<LucasVMulFast*>(_task.get())->init(&input, &gwstate, checkpoint, &logging, _P, _negQ);
+            dynamic_cast<LucasVMulFast*>(_task.get())->init(&input, model_state, checkpoint, &logging, _P, _negQ);
         if (dynamic_cast<LucasUVMulFast*>(_task.get()) != nullptr)
         {
             recoverypoint = file_recoverypoint.add_child(sP, File::unique_fingerprint(file_recoverypoint.fingerprint(), sP));
-            dynamic_cast<LucasUVMulFast*>(_task.get())->init(&input, &gwstate, checkpoint, recoverypoint, &logging, _P, _negQ);
+            dynamic_cast<LucasUVMulFast*>(_task.get())->init(&input, model_state, checkpoint, recoverypoint, &logging, _P, _negQ);
         }
         _task->run();
 
@@ -233,7 +231,7 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
         bool result_parity = _task->result_parity();
         if (_taskCheck)
         {
-            _taskCheck->init(&input, &gwstate, nullptr, &logging, _negQ);
+            _taskCheck->init(&input, model_state, nullptr, &logging, _negQ);
             _taskCheck->init_state(new LucasVMulFast::State(0, 0, *result, result_parity));
             _taskCheck->run();
             result = _taskCheck->result();
@@ -269,7 +267,7 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
                 std::vector<Giant> Gs;
                 for (auto& ftask : _factor_tasks)
                 {
-                    ftask.taskFactor->init(&input, &gwstate, nullptr, &logging, _negQ);
+                    ftask.taskFactor->init(&input, model_state, nullptr, &logging, _negQ);
                     ftask.taskFactor->init_state(new LucasVMulFast::State(0, 0, *_task->result(), _task->result_parity()));
                     ftask.taskFactor->run();
                     if (ftask.taskFactor->state()->V() == (_negQ ? 0 : 2))
@@ -281,7 +279,7 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
                         }
                         continue;
                     }
-                    ftask.taskCheck->init(&input, &gwstate, nullptr, &logging, _negQ);
+                    ftask.taskCheck->init(&input, model_state, nullptr, &logging, _negQ);
                     ftask.taskCheck->init_state(new LucasVMulFast::State(0, 0, *ftask.taskFactor->result(), ftask.taskFactor->result_parity()));
                     ftask.taskCheck->run();
                     if (ftask.taskCheck->state()->V() != (_negQ ? 0 : 2))
@@ -299,12 +297,12 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
                 if (done == 0)
                     continue;
                 int n = _negQ ? input.factors()[0].second : 0;
-                if ((done.bitlen() + n)*2 + 10 < gwstate.N->bitlen())
+                if ((done.bitlen() + n)*2 + 10 < model_state->N().bitlen())
                     continue;
-                if ((done.bitlen() + n)*2 < gwstate.N->bitlen() + 10)
+                if ((done.bitlen() + n)*2 < model_state->N().bitlen() + 10)
                 {
                     done <<= n;
-                    if (square(done) < *gwstate.N)
+                    if (square(done) < model_state->N())
                         continue;
                 }
 
@@ -317,7 +315,7 @@ void Morrison::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& fi
             if (factors_str.size() > 30)
                 factors_str = factors_str.substr(0, 30) + "...";
             logging.info("Checking gcd with factors {%s}.\n", factors_str.data());
-            G.gcd(*gwstate.N);
+            G.gcd(model_state->N());
             logging.progress().update(0, 0);
             if (G != 1) // Q=1: 19*2130-1, Q=-1: 225*5516-1
             {
@@ -393,8 +391,8 @@ MorrisonGeneric::MorrisonGeneric(InputNum& input, Options& options, Logging& log
                 primes++;
             if (primes.pos() < precomputed_DAC_S_d_len)
             {
-                GWASSERT(*primes == prime);
-                GWASSERT(i == _dac_index.size());
+                RUNASSERT(*primes == prime);
+                RUNASSERT(i == _dac_index.size());
                 _dac_index.push_back((int)primes.pos());
             }
             else
@@ -443,17 +441,17 @@ MorrisonGeneric::MorrisonGeneric(InputNum& input, Options& options, Logging& log
     logging.progress().add_stage(input.bitlen()*std::log2(input.factors().size()));
 }
 
-void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
+void MorrisonGeneric::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
     if (logging.progress().param_int("P") != 0)
         _P = logging.progress().param_int("P");
     else
         _P = (_negQ ? 1 : 5);
-    for (; kronecker(_P*_P - (_negQ ? -4 : 4), *gwstate.N) == 1; _P++);
+    for (; kronecker(_P*_P - (_negQ ? -4 : 4), model_state->N()) == 1; _P++);
     logging.info("Morrison test of %s, P = %d, Q = %d.\n", input.display_text().data(), _P, _negQ ? -1 : 1);
-    if (gwstate.information_only)
+    if (_options.information_only)
         throw TaskAbortException();
-    Product Pr(&input, &gwstate, &logging);
+    Product Pr(&input, model_state, &logging);
 
     bool CheckStrong = _options.CheckStrong ? _options.CheckStrong.value() : true;
     CheckStrong = true;
@@ -462,7 +460,7 @@ void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, F
 
     Giant tmp_done;
     tmp_done = 1;
-    double pct_bitlen = gwstate.N->bitlen()/1000.0;
+    double pct_bitlen = model_state->N().bitlen()/1000.0;
     double last_progress = 0;
     auto progress_factors = [&]() {
         if (logging.level() <= Logging::LEVEL_PROGRESS)
@@ -490,7 +488,7 @@ void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, F
         Giant tmp;
         tmp = _P*4;
         tmp *= _P*_P - (_negQ ? -4 : 4);
-        tmp.gcd(*gwstate.N);
+        tmp.gcd(model_state->N());
         if (tmp != 1)
         {
             _factor = std::move(tmp);
@@ -526,7 +524,7 @@ void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, F
                 G.clear();
                 factors_str.clear();
 
-                tmp.gcd(*gwstate.N);
+                tmp.gcd(model_state->N());
                 if (tmp != 1)
                 {
                     _factor = std::move(tmp);
@@ -545,8 +543,8 @@ void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, F
                 _done *= tmp_done;
             tmp_done = 1;
 
-            if ((!(_options.AllFactors && _options.AllFactors.value()) || stack.empty()) && (_done.bitlen()*2 + 10 > gwstate.N->bitlen() &&
-                (_done.bitlen()*2 > gwstate.N->bitlen() + 10 || square(_done) > *gwstate.N)))
+            if ((!(_options.AllFactors && _options.AllFactors.value()) || stack.empty()) && (_done.bitlen()*2 + 10 > model_state->N().bitlen() &&
+                (_done.bitlen()*2 > model_state->N().bitlen() + 10 || square(_done) > model_state->N())))
             {
                 _prime = true;
                 return true;
@@ -627,11 +625,11 @@ void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, F
 
         while (!stack.empty())
         {
-            GWASSERT(stack_value.empty() || stack.back()->exp() != 1);
+            RUNASSERT(stack_value.empty() || stack.back()->exp() != 1);
             if (!stack.back()->exp().empty() && stack.back()->exp() != 1)
             {
                 if (stack.back()->index() >= 0)
-                    GWASSERT(input.factors()[stack.back()->index()].first == stack.back()->exp());
+                    RUNASSERT(input.factors()[stack.back()->index()].first == stack.back()->exp());
                 task_num++;
                 int bitlen = stack.back()->exp().bitlen();
                 int checks = _options.StrongCount ? _options.StrongCount.value() : 16;
@@ -674,16 +672,16 @@ void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, F
                 if (!stack_value.empty())
                 {
                     if (LucasVMulFast* task = dynamic_cast<LucasVMulFast*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, _logging.get(), std::move(stack_value.back().V()), stack_value.back().parity());
+                        task->init(&input, model_state, checkpoint, _logging.get(), std::move(stack_value.back().V()), stack_value.back().parity());
                     if (LucasUVMul* task = dynamic_cast<LucasUVMul*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, recoverypoint, _logging.get(), std::move(stack_value.back().V()), stack_value.back().parity());
+                        task->init(&input, model_state, checkpoint, recoverypoint, _logging.get(), std::move(stack_value.back().V()), stack_value.back().parity());
                 }
                 else
                 {
                     if (LucasVMulFast* task = dynamic_cast<LucasVMulFast*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, _logging.get(), _P, _negQ);
+                        task->init(&input, model_state, checkpoint, _logging.get(), _P, _negQ);
                     if (LucasUVMul* task = dynamic_cast<LucasUVMul*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, recoverypoint, _logging.get(), _P, _negQ);
+                        task->init(&input, model_state, checkpoint, recoverypoint, _logging.get(), _P, _negQ);
                 }
 
                 try
@@ -802,7 +800,7 @@ void MorrisonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, F
         if (test_G())
             break;
 
-        for (_P++; kronecker(_P*_P - (_negQ ? -4 : 4), *gwstate.N) == 1; _P++);
+        for (_P++; kronecker(_P*_P - (_negQ ? -4 : 4), model_state->N()) == 1; _P++);
         logging.report_param("P", _P);
         logging.report_param("factors", "");
         _done = 1;

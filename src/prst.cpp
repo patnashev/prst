@@ -3,8 +3,6 @@
 #include <string.h>
 #include <signal.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "arithmetic.h"
 #include "exception.h"
 #include "config.h"
@@ -80,13 +78,17 @@ int main(int argc, char *argv[])
     bool log_prime = false;
 
     Config cnfg;
-    cnfg.value_number("-t", 0, options.thread_count, 1, 256)
+    cnfg
+        .value_string("-arithmetic", ' ', options.Arithmetic)
+        .check("-arithmetic", options.Arithmetic, " ")
+        .value_number("-t", 0, options.thread_count, 1, 256)
         .value_number("-t", ' ', options.thread_count, 1, 256)
         .value_number("-spin", ' ', options.spin_threads, 0, 256)
-        .value_enum("-cpu", ' ', options.instructions, Enum<std::string>().add("SSE2", "SSE2").add("AVX", "AVX").add("FMA3", "FMA3").add("AVX512F", "AVX512F"))
-        .value_number("-fft", '+', options.next_fft_count, 0, 5)
+        .value_string("-cpu", ' ', options.instructions)
+        .value_number("-gpu", ' ', options.device_id)
+        .value_number("-fft", '+', options.next_transform, 0, 5)
         .group("-fft")
-            .value_number("+", 0, options.next_fft_count, 0, 5)
+            .value_number("+", 0, options.next_transform, 0, 5)
             .value_number("safety", ' ', options.safety_margin, -10.0, 10.0)
             .check("generic", options.force_mod_type, 1)
             .check("info", options.information_only, true)
@@ -221,7 +223,7 @@ int main(int argc, char *argv[])
         .check_code("-net", [&] { exit(net_main(argc, argv)); })
 #endif
         .check_code("-v", [&] {
-                print_banner();
+                print_banner(options.Arithmetic);
                 exit(PRST_EXIT_NORMAL);
             })
         .value_code("-ini", ' ', [&](const char* param) {
@@ -294,6 +296,15 @@ int main(int argc, char *argv[])
         printf("\t-proof cert {<name> | default}\n");
         return PRST_EXIT_NORMAL;
     }
+
+    Arithmetic* arithmetic = Arithmetic::get(options.Arithmetic);
+    if (arithmetic == nullptr)
+    {
+        Arithmetic::print_arithmetics();
+        return PRST_EXIT_FAILURE;
+    }
+    options.test(arithmetic);
+
     if (input.empty())
     {
         printf("No input.\n");
@@ -314,7 +325,7 @@ int main(int argc, char *argv[])
     {
         logging.info("Trial division test of %s.\n", input.display_text().data());
         auto factors = input.factorize_small();
-        GWASSERT(!factors.empty());
+        RUNASSERT(!factors.empty());
         if (factors[0] == input.value() || (factors[0] == 0 && factors.size() == 1))
         {
             Run::result_prime(input, logging, 0);
@@ -369,7 +380,7 @@ int main(int argc, char *argv[])
     if (proof_op != Proof::NO_OP)
         proof.reset(new Proof(proof_op, proof_count, input, options, *file_cert, logging));
 
-    std::unique_ptr<Run> run(Run::create(input, options, logging, proof.get()));
+    std::unique_ptr<Run> run(Run::create(arithmetic, input, options, logging, proof.get()));
     if (!run)
         return PRST_EXIT_FAILURE;
     if (run->finished())
@@ -405,48 +416,48 @@ int main(int argc, char *argv[])
     }
 
     fingerprint = run->fingerprint();
-    GWASSERT(fingerprint);
+    RUNASSERT(fingerprint);
     File file_checkpoint(filename_prefix + filename_suffix + ".ckpt", fingerprint);
     File file_recoverypoint(filename_prefix + filename_suffix + ".rcpt", fingerprint);
 
-    GWState gwstate;
-    options.configure(gwstate);
-    logging.progress().configure(gwstate);
+    options.configure(arithmetic);
+    logging.progress().configure(arithmetic);
+    std::unique_ptr<ModelState> model_state(arithmetic->create_state());
     try
     {
-        input.setup(gwstate);
+        input.setup(model_state.get());
     }
     catch (const ArithmeticException& e)
     {
         printf("FFT setup error: %s\n", e.what());
-        gwstate.done();
+        model_state->done();
         return PRST_EXIT_FAILURE;
     }
     catch (const std::exception& e)
     {
         printf("Setup error: %s\n", e.what());
-        gwstate.done();
+        model_state->done();
         return PRST_EXIT_FAILURE;
     }
     catch (...)
     {
         printf("Unknown error during FFT setup.\n");
-        gwstate.done();
+        model_state->done();
         return PRST_EXIT_FAILURE;
     }
-    logging.info("Using %s.\n", gwstate.fft_description.data());
+    logging.info("Using %s.\n", model_state->description().data());
 
     bool success = false;
     bool failed = false;
     try
     {
-        run->run(gwstate, file_checkpoint, file_recoverypoint, logging);
+        run->run(model_state.get(), file_checkpoint, file_recoverypoint, logging);
         success = run->success();
         file_progress.clear();
     }
     catch (const TaskAbortException&)
     {
-        if (!gwstate.information_only)
+        if (!arithmetic->information_only)
             failed = true;
     }
     catch (const ArithmeticException& e)
@@ -460,12 +471,12 @@ int main(int argc, char *argv[])
         failed = true;
     }
 
-    gwstate.done();
+    model_state->done();
 
     return success ? PRST_EXIT_PRIMEFOUND : failed ? PRST_EXIT_FAILURE : PRST_EXIT_NORMAL;
 }
 
-Run* Run::create(InputNum& input, Options& options, Logging& logging, Proof* proof)
+Run* Run::create(Arithmetic* arithmetic, InputNum& input, Options& options, Logging& logging, Proof* proof)
 {
     logging.report_param("maxmulbyconst", 1);
 
@@ -477,7 +488,7 @@ Run* Run::create(InputNum& input, Options& options, Logging& logging, Proof* pro
             logging.error("Order can be computed only for fully factored K*B^N+1 primes.\n");
             return nullptr;
         }
-        return new Order(input, options, logging);
+        return new Order(arithmetic, input, options, logging);
     }
 
     // -divides
@@ -516,7 +527,7 @@ Run* Run::create(InputNum& input, Options& options, Logging& logging, Proof* pro
         // Simpler version of the test for small number of factors.
         if (input.type() == InputNum::KBNC && input.n() > 10 && input.factors().size() < 10)
             return new Pocklington(input, options, logging, proof);
-        return new PocklingtonGeneric(input, options, logging);
+        return new PocklingtonGeneric(arithmetic, input, options, logging);
 
     }
 

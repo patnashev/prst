@@ -15,7 +15,7 @@ public:
     Morrison(InputNum& input, Options& options, Logging& logging);
     virtual ~Morrison() { }
 
-    void run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
+    void run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
 
 protected:
     class FactorTask
@@ -40,7 +40,7 @@ class MorrisonGeneric : public Run
 public:
     MorrisonGeneric(InputNum& input, Options& options, Logging& logging);
 
-    void run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
+    void run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
 
 protected:
     std::unique_ptr<SubLogging> _logging;

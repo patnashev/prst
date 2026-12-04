@@ -4,8 +4,6 @@
 #include <cmath>
 #include <string.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "pocklington.h"
 #include "integer.h"
 #include "exception.h"
@@ -22,7 +20,8 @@ Pocklington::Pocklington(InputNum& input, Options& options, Logging& logging, Pr
     if (logging.progress().param_int("a") != 0)
     {
         _a = logging.progress().param_int("a");
-        logging.report_param("maxmulbyconst", _a);
+        if (logging.progress().param_int("maxmulbyconst") != 1)
+            logging.report_param("maxmulbyconst", _a);
     }
     _fingerprint = input.fingerprint();
 
@@ -44,21 +43,21 @@ Pocklington::Pocklington(InputNum& input, Options& options, Logging& logging, Pr
             _done *= power(input.factors()[i].first, input.factors()[i].second);
 }
 
-void Pocklington::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Proof* proof)
+void Pocklington::run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Proof* proof)
 {
     if (type() != POCKLINGTON || !_factor.empty())
     {
-        Fermat::run(gwstate, file_checkpoint, file_recoverypoint, logging, proof);
+        Fermat::run(model_state, file_checkpoint, file_recoverypoint, logging, proof);
         return;
     }
 
     std::string sa = std::to_string(_a);
     File* checkpoint = file_checkpoint.add_child(sa, File::unique_fingerprint(file_checkpoint.fingerprint(), sa));
     File* recoverypoint = file_recoverypoint.add_child(sa, File::unique_fingerprint(file_recoverypoint.fingerprint(), sa));
-    Product Pr(&input, &gwstate, &logging);
+    Product Pr(&input, model_state, &logging);
 
     logging.info("Pocklington test of %s, a = %d, complexity = %d.\n", input.display_text().data(), _a, (int)logging.progress().cost_total());
-    Fermat::run(gwstate, *checkpoint, *recoverypoint, logging, proof);
+    Fermat::run(model_state, *checkpoint, *recoverypoint, logging, proof);
 
     Giant tmp;
     while (!_tasks.empty())
@@ -74,12 +73,12 @@ void Pocklington::run(arithmetic::GWState& gwstate, File& file_checkpoint, File&
         {
             if (it->taskFactor)
             {
-                it->taskFactor->init_giant(&input, &gwstate, &logging, std::move(*_task->result()));
+                it->taskFactor->init_giant(&input, model_state, &logging, std::move(*_task->result()));
                 it->taskFactor->run();
                 *_task->result() = std::move(it->taskFactor->X0());
                 tmp = std::move(*it->taskFactor->result());
 
-                it->taskCheck->init_giant(&input, &gwstate, &logging, std::move(tmp));
+                it->taskCheck->init_giant(&input, model_state, &logging, std::move(tmp));
                 it->taskCheck->run();
                 if (*it->taskCheck->result() != 1)
                 {
@@ -115,7 +114,7 @@ void Pocklington::run(arithmetic::GWState& gwstate, File& file_checkpoint, File&
                 factors_str = factors_str.substr(0, 30) + "...";
             logging.info("Checking gcd with factors {%s}.\n", factors_str.data());
             logging.set_prefix("");
-            tmp.gcd(*gwstate.N);
+            tmp.gcd(model_state->N());
             if (tmp != 1)
             {
                 _factor = std::move(tmp);
@@ -125,8 +124,8 @@ void Pocklington::run(arithmetic::GWState& gwstate, File& file_checkpoint, File&
                 logging.report_param("factor" + std::to_string(*it), "done");
         }
 
-        if (_tasks.empty() || (!(_options.AllFactors && _options.AllFactors.value()) && _done.bitlen()*2 + 10 > gwstate.N->bitlen() &&
-            (_done.bitlen()*2 > gwstate.N->bitlen() + 10 || square(_done) > *gwstate.N)))
+        if (_tasks.empty() || (!(_options.AllFactors && _options.AllFactors.value()) && _done.bitlen()*2 + 10 > model_state->N().bitlen() &&
+            (_done.bitlen()*2 > model_state->N().bitlen() + 10 || square(_done) > model_state->N())))
         {
             _prime = true;
             break;
@@ -143,12 +142,12 @@ void Pocklington::run(arithmetic::GWState& gwstate, File& file_checkpoint, File&
             for (; *primes <= _a; primes++);
             _a = *primes;
 
-            if (!_task->smooth())
+            if (logging.progress().param_int("maxmulbyconst") != 1 && model_state->arithmetic()->max_const_mulby < _a)
             {
-                gwstate.done();
+                model_state->done();
                 logging.report_param("maxmulbyconst", _a);
-                gwstate.maxmulbyconst = _a;
-                input.setup(gwstate);
+                model_state->arithmetic()->max_const_mulby = _a;
+                input.setup(model_state);
             }
 
             sa = std::to_string(_a);
@@ -163,7 +162,7 @@ void Pocklington::run(arithmetic::GWState& gwstate, File& file_checkpoint, File&
             recoverypoint = file_recoverypoint.add_child(sa, File::unique_fingerprint(file_recoverypoint.fingerprint(), sa));
 
             logging.info("Restarting Pocklington test of %s, a = %d.\n", input.display_text().data(), _a);
-            Fermat::run(gwstate, *checkpoint, *recoverypoint, logging, nullptr);
+            Fermat::run(model_state, *checkpoint, *recoverypoint, logging, nullptr);
         }
     }
 
@@ -174,13 +173,13 @@ void Pocklington::run(arithmetic::GWState& gwstate, File& file_checkpoint, File&
     recoverypoint->clear();
 }
 
-PocklingtonGeneric::PocklingtonGeneric(InputNum& input, Options& options, Logging& logging) : Run("generic Pocklington test", input, options)
+PocklingtonGeneric::PocklingtonGeneric(Arithmetic* arithmetic, InputNum& input, Options& options, Logging& logging) : Run("generic Pocklington test", input, options)
 {
     if (logging.progress().param_int("a") != 0)
         _a = logging.progress().param_int("a");
     else
         _a = options.FermatBase ? options.FermatBase.value() : 3;
-    logging.report_param("maxmulbyconst", (_a > GWMULBYCONST_MAX ? 1 : _a));
+    logging.report_param("maxmulbyconst", (_a > arithmetic->max_max_const_mulby() ? 1 : _a));
     _fingerprint = input.fingerprint();
 
     std::string& st = logging.progress().param("factors");
@@ -279,7 +278,7 @@ void PocklingtonGeneric::create_tasks(InputNum& input, Logging& logging, arithme
             debug_exp.push_back(debug_exp.back()*stack.back()->exp());
             if (stack.back()->is_factor())
             {
-                GWASSERT(debug_exp.back() == debug_value);
+                RUNASSERT(debug_exp.back() == debug_value);
             }
             int bitlen = stack.back()->exp().bitlen();
             int checks = _options.StrongCount ? _options.StrongCount.value() : 16;
@@ -318,14 +317,14 @@ void PocklingtonGeneric::create_tasks(InputNum& input, Logging& logging, arithme
     */
 }
 
-void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
+void PocklingtonGeneric::run(ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
     _success = false;
     _res64 = "";
     logging.info("Pocklington test of %s, a = %d.\n", input.display_text().data(), _a);
-    if (gwstate.information_only)
+    if (_options.information_only)
         throw TaskAbortException();
-    Product Pr(&input, &gwstate, &logging);
+    Product Pr(&input, model_state, &logging);
 
     bool CheckStrong = _options.CheckStrong ? _options.CheckStrong.value() : true;
     if (CheckStrong)
@@ -333,7 +332,7 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
 
     Giant tmp_done;
     tmp_done = 1;
-    double pct_bitlen = gwstate.N->bitlen()/1000.0;
+    double pct_bitlen = model_state->N().bitlen()/1000.0;
     double last_progress = 0;
     auto progress_factors = [&]() {
         if (logging.level() <= Logging::LEVEL_PROGRESS)
@@ -385,7 +384,7 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
             G.clear();
             factors_str.clear();
 
-            tmp.gcd(*gwstate.N);
+            tmp.gcd(model_state->N());
             if (tmp != 1)
             {
                 _factor = std::move(tmp);
@@ -395,7 +394,7 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
             for (auto it = factors.begin(); it != factors.end(); it++)
             {
                 logging.progress().param("factors") += "," + std::to_string(*it);
-                GWASSERT(_done_factors.count(*it) == 0);
+                RUNASSERT(_done_factors.count(*it) == 0);
                 _done_factors.insert(*it);
             }
             factors.clear();
@@ -408,9 +407,9 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
             tmp_exp = 1;
 
             if (_done_factors.size() == input.factors().size())
-                GWASSERT((input.cofactor().empty() ? _done : _done*input.cofactor()) == input.value() - 1);
-            if (_done_factors.size() == input.factors().size() || (!(_options.AllFactors && _options.AllFactors.value()) && _done.bitlen()*2 + 10 > gwstate.N->bitlen() &&
-                (_done.bitlen()*2 > gwstate.N->bitlen() + 10 || square(_done) > *gwstate.N)))
+                RUNASSERT((input.cofactor().empty() ? _done : _done*input.cofactor()) == input.value() - 1);
+            if (_done_factors.size() == input.factors().size() || (!(_options.AllFactors && _options.AllFactors.value()) && _done.bitlen()*2 + 10 > model_state->N().bitlen() &&
+                (_done.bitlen()*2 > model_state->N().bitlen() + 10 || square(_done) > model_state->N())))
             {
                 _prime = true;
                 return true;
@@ -419,7 +418,7 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
         };
 
         stack.push_back(_tree.get());
-        if (_a > GWMULBYCONST_MAX)
+        if (_a > model_state->arithmetic()->max_max_const_mulby())
         {
             stack_value.emplace_back();
             stack_value.back() = _a;
@@ -429,7 +428,7 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
             if (!stack.back()->exp().empty() && stack.back()->exp() != 1)
             {
                 if (stack.back()->index() >= 0)
-                    GWASSERT(input.factors()[stack.back()->index()].first == stack.back()->exp());
+                    RUNASSERT(input.factors()[stack.back()->index()].first == stack.back()->exp());
                 task_num++;
                 int bitlen = stack.back()->exp().bitlen();
                 int checks = _options.StrongCount ? _options.StrongCount.value() : 16;
@@ -469,20 +468,20 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
                 if (!stack_value.empty())
                 {
                     if (CarefulExp* task = dynamic_cast<CarefulExp*>(cur_task.get()))
-                        task->init_giant(&input, &gwstate, _logging.get(), std::move(stack_value.back()));
+                        task->init_giant(&input, model_state, _logging.get(), std::move(stack_value.back()));
                     if (SlidingWindowExp* task = dynamic_cast<SlidingWindowExp*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, _logging.get(), std::move(stack_value.back()));
+                        task->init(&input, model_state, checkpoint, _logging.get(), std::move(stack_value.back()));
                     if (LiCheckExp* task = dynamic_cast<LiCheckExp*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, recoverypoint, _logging.get(), std::move(stack_value.back()));
+                        task->init(&input, model_state, checkpoint, recoverypoint, _logging.get(), std::move(stack_value.back()));
                 }
                 else
                 {
                     if (CarefulExp* task = dynamic_cast<CarefulExp*>(cur_task.get()))
-                        task->init_small(&input, &gwstate, _logging.get(), _a);
+                        task->init_small(&input, model_state, _logging.get(), _a);
                     if (FastExp* task = dynamic_cast<FastExp*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, _logging.get(), _a);
+                        task->init(&input, model_state, checkpoint, _logging.get(), _a);
                     if (FastLiCheckExp* task = dynamic_cast<FastLiCheckExp*>(cur_task.get()))
-                        task->init(&input, &gwstate, checkpoint, recoverypoint, _logging.get(), _a);
+                        task->init(&input, model_state, checkpoint, recoverypoint, _logging.get(), _a);
                 }
 
                 cur_task->run();
@@ -568,15 +567,19 @@ void PocklingtonGeneric::run(arithmetic::GWState& gwstate, File& file_checkpoint
 
         PrimeIterator primes = PrimeIterator::get();
         for (; *primes <= _a; primes++);
-        if (((_options.AllFactors && _options.AllFactors.value()) || input.factors()[0].second > gwstate.N->bitlen()/100) && _done_factors.count(0) == 0)
-            while (kronecker(*primes, *gwstate.N) != -1)
+        if (((_options.AllFactors && _options.AllFactors.value()) || input.factors()[0].second > model_state->N().bitlen()/100) && _done_factors.count(0) == 0)
+            while (kronecker(*primes, model_state->N()) != -1)
                 primes++;
         _a = *primes;
         logging.report_param("a", _a);
 
-        gwstate.done();
-        gwstate.maxmulbyconst = (_a > GWMULBYCONST_MAX ? 1 : _a);
-        input.setup(gwstate);
+        if (logging.progress().param_int("maxmulbyconst") != 1 && (model_state->arithmetic()->max_const_mulby < _a || _a > model_state->arithmetic()->max_max_const_mulby()))
+        {
+            model_state->done();
+            logging.report_param("maxmulbyconst", (_a > model_state->arithmetic()->max_max_const_mulby() ? 1 : _a));
+            model_state->arithmetic()->max_const_mulby = logging.progress().param_int("maxmulbyconst");
+            input.setup(model_state);
+        }
 
         create_tasks(input, logging, exp);
 

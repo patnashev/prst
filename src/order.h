@@ -10,14 +10,14 @@
 class Order : public Run
 {
 public:
-    Order(InputNum& input, Options& options, Logging& logging);
+    Order(arithmetic::Arithmetic* arithmetic, InputNum& input, Options& options, Logging& logging);
 
-    void run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
+    void run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
 
 protected:
     Order(const char* name, InputNum& input, Options& options) : Run(name, input, options) { }
     MultipointExp* create_smooth_task(arithmetic::Giant& base, int power);
-    void create_tasks(arithmetic::Giant& a, Logging& logging, bool restart);
+    void create_tasks(arithmetic::Arithmetic* arithmetic, arithmetic::Giant& a, Logging& logging, bool restart);
     bool on_point(int index, BaseExp::State* state);
 
     class FactorTask
@@ -49,7 +49,7 @@ class FermatDivisor : public Order
 public:
     FermatDivisor(InputNum& input, Options& options, Logging& logging);
 
-    void run(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
+    void run(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging) override;
 
 protected:
     class Base
@@ -71,7 +71,7 @@ protected:
     };
 
     void create_task(Logging& logging, Base& base);
-    void run_task(arithmetic::GWState& gwstate, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Base& base);
+    void run_task(arithmetic::ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging, Base& base);
 
 protected:
     std::vector<Base> _bases;

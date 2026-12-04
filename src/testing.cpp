@@ -5,8 +5,6 @@
 #include <cmath>
 #include <string.h>
 
-#include "gwnum.h"
-#include "cpuid.h"
 #include "arithmetic.h"
 #include "exception.h"
 #include "config.h"
@@ -37,13 +35,16 @@ int testing_main(int argc, char *argv[])
 
     Config cnfg;
     cnfg.ignore("-test")
+        .value_string("-arithmetic", ' ', options.Arithmetic)
+        .check("-arithmetic", options.Arithmetic, " ")
         .value_number("-t", 0, options.thread_count, 1, 256)
         .value_number("-t", ' ', options.thread_count, 1, 256)
         .value_number("-spin", ' ', options.spin_threads, 0, 256)
-        .value_enum("-cpu", ' ', options.instructions, Enum<std::string>().add("SSE2", "SSE2").add("AVX", "AVX").add("FMA3", "FMA3").add("AVX512F", "AVX512F"))
-        .value_number("-fft", '+', options.next_fft_count, 0, 5)
+        .value_string("-cpu", ' ', options.instructions)
+        .value_number("-gpu", ' ', options.device_id)
+        .value_number("-fft", '+', options.next_transform, 0, 5)
         .group("-fft")
-            .value_number("+", 0, options.next_fft_count, 0, 5)
+            .value_number("+", 0, options.next_transform, 0, 5)
             .value_number("safety", ' ', options.safety_margin, -10.0, 10.0)
             .check("generic", options.force_mod_type, 1)
             .end()
@@ -102,6 +103,14 @@ int testing_main(int argc, char *argv[])
         printf("\tabc_parser\n");
         return PRST_EXIT_NORMAL;
     }
+
+    Arithmetic* arithmetic = Arithmetic::get(options.Arithmetic);
+    if (arithmetic == nullptr)
+    {
+        Arithmetic::print_arithmetics();
+        return PRST_EXIT_FAILURE;
+    }
+    options.test(arithmetic);
 
     TestLogging logging(log_level);
     if (!log_file.empty())
@@ -256,7 +265,7 @@ int testing_main(int argc, char *argv[])
                 test_text = "error";
                 SubLogging subLogging(std::get<1>(subsetTests), log_level > Logging::LEVEL_DEBUG ? Logging::LEVEL_ERROR : Logging::LEVEL_INFO);
                 subLogging.file_result("");
-                RootsTest(subLogging, options);
+                RootsTest(arithmetic, subLogging, options);
             }
             else
                 for (auto& test : std::get<2>(subsetTests))
@@ -266,7 +275,7 @@ int testing_main(int argc, char *argv[])
                     std::get<1>(subsetTests).progress().update(0, 0);
                     SubLogging subLogging(std::get<1>(subsetTests), log_level > Logging::LEVEL_DEBUG ? Logging::LEVEL_ERROR : Logging::LEVEL_INFO);
                     subLogging.file_result("");
-                    test->run(subLogging, options);
+                    test->run(arithmetic, subLogging, options);
                     std::get<1>(subsetTests).progress().next_stage();
                 }
             logging.progress().next_stage();
@@ -285,7 +294,7 @@ int testing_main(int argc, char *argv[])
     return PRST_EXIT_NORMAL;
 }
 
-void Test::run(Logging& logging, Options& options)
+void Test::run(Arithmetic* arithmetic, Logging& logging, Options& options)
 {
     options.ProofSecuritySeed = "12345";
     options.RootOfUnityCheck = false;
@@ -305,11 +314,11 @@ void Test::run(Logging& logging, Options& options)
     File file_checkpoint("prst_ckpt", fingerprint);
     File file_recoverypoint("prst_rcpt", fingerprint);
 
-    GWState gwstate;
-    options.configure(gwstate);
-    logging.progress().configure(gwstate);
-    input.setup(gwstate);
-    logging.info("Using %s.\n", gwstate.fft_description.data());
+    options.configure(arithmetic);
+    logging.progress().configure(arithmetic);
+    std::unique_ptr<ModelState> model_state(arithmetic->create_state());
+    input.setup(model_state.get());
+    logging.info("Using %s.\n", model_state->description().data());
 
     auto finally = [&]
     {
@@ -319,12 +328,12 @@ void Test::run(Logging& logging, Options& options)
         file_proofproduct.clear(true);
         file_checkpoint.clear(true);
         file_recoverypoint.clear(true);
-        gwstate.done();
+        model_state->done();
     };
     try
     {
         proof.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
-        fermat.run(gwstate, file_checkpoint, file_recoverypoint, logging, &proof);
+        fermat.run(model_state.get(), file_checkpoint, file_recoverypoint, logging, &proof);
         if (res64 == 0)
             res64 = fermat.success() ? 1 : std::stoull(fermat.res64(), nullptr, 16);
         if (cert64 == 0)
@@ -345,17 +354,17 @@ void Test::run(Logging& logging, Options& options)
             throw TaskAbortException();
         }
 
-        gwstate.done();
-        gwstate.next_fft_count = 1;
-        input.setup(gwstate);
-        logging.info("Using %s.\n", gwstate.fft_description.data());
+        model_state->done();
+        arithmetic->next_transform = 1;
+        input.setup(model_state.get());
+        logging.info("Using %s.\n", model_state->description().data());
 
         Proof proof_build(Proof::BUILD, proof_count, input, options, file_cert, logging);
         proof_build.calc_points(proof.points()[proof_count].pos, !proof.Li(), input, options, logging);
         proof_build.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
         logging.progress().add_stage(1);
         logging.progress().add_stage(proof_build.cost());
-        fermat.run(gwstate, file_checkpoint, file_recoverypoint, logging, &proof_build);
+        fermat.run(model_state.get(), file_checkpoint, file_recoverypoint, logging, &proof_build);
         if (std::stoull(options.ProofSecuritySeed.empty() ? proof_build.res64() : dynamic_cast<ProofBuild*>(proof_build.task())->raw_res64(), nullptr, 16) != cert64)
         {
             logging.error("Build raw certificate mismatch.\n");
@@ -372,13 +381,13 @@ void Test::run(Logging& logging, Options& options)
             throw TaskAbortException();
         }
 
-        gwstate.done();
-        gwstate.next_fft_count = 0;
-        input.setup(gwstate);
-        logging.info("Using %s.\n", gwstate.fft_description.data());
+        model_state->done();
+        arithmetic->next_transform = 0;
+        input.setup(model_state.get());
+        logging.info("Using %s.\n", model_state->description().data());
 
         Proof proof_cert(Proof::CERT, 0, input, options, file_cert, logging);
-        proof_cert.run(gwstate, file_checkpoint, file_recoverypoint, logging);
+        proof_cert.run(model_state.get(), file_checkpoint, file_recoverypoint, logging);
         if (proof_cert.res64() != proof_build.res64())
         {
             logging.error("Certificate mismatch.\n");
@@ -393,7 +402,7 @@ void Test::run(Logging& logging, Options& options)
     finally();
 }
 
-void DeterministicTest::run(Logging& logging, Options& options)
+void DeterministicTest::run(Arithmetic* arithmetic, Logging& logging, Options& options)
 {
     input.expand_factors();
     if (!input.is_half_factored())
@@ -404,27 +413,27 @@ void DeterministicTest::run(Logging& logging, Options& options)
     file_progress.hash = false;
     logging.file_progress(&file_progress);
 
-    std::unique_ptr<Run> run(Run::create(input, options, logging));
+    std::unique_ptr<Run> run(Run::create(arithmetic, input, options, logging));
 
     File file_checkpoint("prst_ckpt", fingerprint);
     File file_recoverypoint("prst_rcpt", fingerprint);
 
-    GWState gwstate;
-    options.configure(gwstate);
-    logging.progress().configure(gwstate);
-    input.setup(gwstate);
-    logging.info("Using %s.\n", gwstate.fft_description.data());
+    options.configure(arithmetic);
+    logging.progress().configure(arithmetic);
+    std::unique_ptr<ModelState> model_state(arithmetic->create_state());
+    input.setup(model_state.get());
+    logging.info("Using %s.\n", model_state->description().data());
 
     auto finally = [&]
     {
         file_progress.clear(true);
         file_checkpoint.clear(true);
         file_recoverypoint.clear(true);
-        gwstate.done();
+        model_state->done();
     };
     try
     {
-        run->run(gwstate, file_checkpoint, file_recoverypoint, logging);
+        run->run(model_state.get(), file_checkpoint, file_recoverypoint, logging);
         bool prime = run->prime();
         std::string sres64 = run->res64();
         if (res64 == 0)
@@ -448,7 +457,7 @@ void DeterministicTest::run(Logging& logging, Options& options)
     finally();
 }
 
-void RootsTest(Logging& logging, Options& options)
+void RootsTest(Arithmetic* arithmetic, Logging& logging, Options& options)
 {
     SubLogging noLogging(logging, Logging::LEVEL_ERROR + 1);
     options.ProofSecuritySeed.clear();
@@ -474,12 +483,12 @@ void RootsTest(Logging& logging, Options& options)
     proof.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
     proof_build.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
 
-    GWState gwstate;
-    options.configure(gwstate);
-    gwstate.maxmulbyconst = fermat.a();
-    input.setup(gwstate);
-    logging.info("Using %s.\n", gwstate.fft_description.data());
-    GWArithmetic gw(gwstate);
+    options.configure(arithmetic);
+    arithmetic->max_const_mulby = fermat.a();
+    std::unique_ptr<ModelState> model_state(arithmetic->create_state());
+    input.setup(model_state.get());
+    logging.info("Using %s.\n", model_state->description().data());
+    ModelArithmetic* model = model_state->create_arithmetic();
 
     auto finally = [&]
     {
@@ -488,30 +497,30 @@ void RootsTest(Logging& logging, Options& options)
         file_proofproduct.clear(true);
         file_checkpoint.clear(true);
         file_recoverypoint.clear(true);
-        gwstate.done();
+        model_state->done();
     };
 
     std::vector<std::unique_ptr<BaseExp::State>> points;
     points.emplace_back();
     try
     {
-        fermat.run(gwstate, file_checkpoint, file_recoverypoint, logging, &proof);
+        fermat.run(model_state.get(), file_checkpoint, file_recoverypoint, logging, &proof);
 
         for (int i = 1; i <= proof_count; i++)
             points.emplace_back(BaseExp::State::read_file(file_proofpoint.children()[i].get()));
 
-        GWNum X(gw);
-        X = Giant::rnd(gwstate.N->bitlen());
+        NumModel X(model);
+        X = Giant::rnd(model_state->N().bitlen());
         BaseExp::StateSerialized point;
         point.set(points[1]->iteration(), X);
         file_proofpoint.children()[1]->write(point);
 
         file_proofproduct.clear(true);
-        proof.run(gwstate, logging, nullptr);
-        fermat.run(gwstate, file_checkpoint, file_recoverypoint, logging, &proof_build);
+        proof.run(model_state.get(), logging, nullptr);
+        fermat.run(model_state.get(), file_checkpoint, file_recoverypoint, logging, &proof_build);
 
         Proof proof_cert(Proof::CERT, 0, input, options, file_cert, logging);
-        proof_cert.run(gwstate, file_checkpoint, file_recoverypoint, logging);
+        proof_cert.run(model_state.get(), file_checkpoint, file_recoverypoint, logging);
         if (proof_cert.res64() == proof_build.res64())
         {
             logging.error("Certificate failure.\n");
@@ -526,8 +535,8 @@ void RootsTest(Logging& logging, Options& options)
 
     auto test_attack = [&](Fermat& fermat)
     {
-        proof.run(gwstate, logging, nullptr);
-        fermat.run(gwstate, file_checkpoint, file_recoverypoint, logging, &proof_build);
+        proof.run(model_state.get(), logging, nullptr);
+        fermat.run(model_state.get(), file_checkpoint, file_recoverypoint, logging, &proof_build);
         if (fermat.success())
         {
             logging.error("Attack failure.\n");
@@ -535,7 +544,7 @@ void RootsTest(Logging& logging, Options& options)
         }
 
         Proof proof_cert(Proof::CERT, 0, input, options, file_cert, logging);
-        proof_cert.run(gwstate, file_checkpoint, file_recoverypoint, logging);
+        proof_cert.run(model_state.get(), file_checkpoint, file_recoverypoint, logging);
         if (proof_cert.res64() != proof_build.res64())
         {
             logging.error("Attacking certificate mismatch.\n");
@@ -545,7 +554,7 @@ void RootsTest(Logging& logging, Options& options)
         Proof proof_root(Proof::ROOT, proof_count, input, options, file_cert, logging);
         try
         {
-            proof_root.run(gwstate, logging.level() > Logging::LEVEL_INFO ? noLogging : logging, &fermat.result());
+            proof_root.run(model_state.get(), logging.level() > Logging::LEVEL_INFO ? noLogging : logging, &fermat.result());
         }
         catch (const TaskAbortException&) {}
         if (*proof_root.taskRoot()->result() != 1)
@@ -560,20 +569,20 @@ void RootsTest(Logging& logging, Options& options)
         Giant tmp;
         tmp = 1;
         FastExp task(tmp << input.n());
-        task.init(&input, &gwstate, nullptr, &logging, fermat.a());
+        task.init(&input, model_state.get(), nullptr, &logging, fermat.a());
         task.run();
-        GWNum R(gw);
+        NumModel R(model);
         R = *task.result();
 
-        GWNum X(gw);
-        points[4]->to_GWNum(X);
+        NumModel X(model);
+        points[4]->to_NumModel(X);
         X *= R;
         BaseExp::StateValue pointv;
         pointv.set(points[4]->iteration(), X);
         file_proofpoint.children()[4]->write(pointv);
 
         R.square();
-        points[1]->to_GWNum(X);
+        points[1]->to_NumModel(X);
         X *= R;
         BaseExp::StateSerialized point;
         point.set(points[1]->iteration(), X);
@@ -591,19 +600,19 @@ void RootsTest(Logging& logging, Options& options)
     try
     {
         FastExp task(input.gk() << (input.n() - 2));
-        task.init(&input, &gwstate, nullptr, &logging, fermat.a());
+        task.init(&input, model_state.get(), nullptr, &logging, fermat.a());
         task.run();
-        GWNum R(gw);
+        NumModel R(model);
         R = *task.result();
 
-        GWNum X(gw);
-        points[4]->to_GWNum(X);
+        NumModel X(model);
+        points[4]->to_NumModel(X);
         X *= R;
         BaseExp::StateValue pointv;
         pointv.set(points[4]->iteration(), X);
         file_proofpoint.children()[4]->write(pointv);
 
-        points[2]->to_GWNum(X);
+        points[2]->to_NumModel(X);
         X *= R;
         BaseExp::StateSerialized point;
         point.set(points[2]->iteration(), X);
@@ -637,40 +646,40 @@ void RootsTest(Logging& logging, Options& options)
     proof.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
     proof_build.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
 
-    options.configure(gwstate);
-    logging.progress().configure(gwstate);
-    input.setup(gwstate);
-    logging.info("Using %s.\n", gwstate.fft_description.data());
+    options.configure(arithmetic);
+    logging.progress().configure(arithmetic);
+    input.setup(model_state.get());
+    logging.info("Using %s.\n", model_state->description().data());
 
     try
     {
-        fermat2.run(gwstate, file_checkpoint, file_recoverypoint, logging, &proof);
+        fermat2.run(model_state.get(), file_checkpoint, file_recoverypoint, logging, &proof);
 
         FastExp task(power(input.gb()/3, 3)*power(input.gb(), input.n() - 3));
-        task.init(&input, &gwstate, nullptr, &logging, fermat2.a());
+        task.init(&input, model_state.get(), nullptr, &logging, fermat2.a());
         task.run();
-        GWNum R(gw);
+        NumModel R(model);
         R = *task.result();
         R.square();
 
         BaseExp::StateValue pointv;
         file_proofpoint.children()[4]->read(pointv);
-        GWNum X(gw);
-        pointv.to_GWNum(X);
+        NumModel X(model);
+        pointv.to_NumModel(X);
         X *= R;
         pointv.set(pointv.iteration(), X);
         file_proofpoint.children()[4]->write(pointv);
 
         std::unique_ptr<BaseExp::State> point;
         point.reset(BaseExp::State::read_file(file_proofpoint.children()[2].get()));
-        point->to_GWNum(X);
+        point->to_NumModel(X);
         X *= R;
         point->set(point->iteration(), X);
         file_proofpoint.children()[2]->write(*point);
 
         R.square();
         point.reset(BaseExp::State::read_file(file_proofpoint.children()[3].get()));
-        point->to_GWNum(X);
+        point->to_NumModel(X);
         X *= R;
         X *= R;
         X *= R;
@@ -705,32 +714,32 @@ void RootsTest(Logging& logging, Options& options)
     proof.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
     proof_build.init_files(&file_proofpoint, &file_proofproduct, &file_cert);
 
-    options.configure(gwstate);
-    logging.progress().configure(gwstate);
-    input.setup(gwstate);
-    logging.info("Using %s.\n", gwstate.fft_description.data());
+    options.configure(arithmetic);
+    logging.progress().configure(arithmetic);
+    input.setup(model_state.get());
+    logging.info("Using %s.\n", model_state->description().data());
 
     try
     {
-        fermat3.run(gwstate, file_checkpoint, file_recoverypoint, logging, &proof);
+        fermat3.run(model_state.get(), file_checkpoint, file_recoverypoint, logging, &proof);
 
         FastExp task((input.value() - 1)/3);
-        task.init(&input, &gwstate, nullptr, &logging, 2);
+        task.init(&input, model_state.get(), nullptr, &logging, 2);
         task.run();
-        GWNum R(gw);
+        NumModel R(model);
         R = *task.result();
 
         BaseExp::StateValue pointv;
         file_proofpoint.children()[4]->read(pointv);
-        GWNum X(gw);
-        pointv.to_GWNum(X);
+        NumModel X(model);
+        pointv.to_NumModel(X);
         X *= R;
         pointv.set(pointv.iteration(), X);
         file_proofpoint.children()[4]->write(pointv);
 
         R.square();
         std::unique_ptr<BaseExp::State> point(BaseExp::State::read_file(file_proofpoint.children()[1].get()));
-        point->to_GWNum(X);
+        point->to_NumModel(X);
         X *= R;
         point->set(point->iteration(), X);
         file_proofpoint.children()[1]->write(*point);
