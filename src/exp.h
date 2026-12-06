@@ -41,7 +41,7 @@ public:
     public:
         static const char TYPE = 1;
         StateValue() : State(TYPE) { }
-        void set(int iteration, arithmetic::NumModel& X) override { TaskState::set(iteration); _giant_value = X; if (X.arithmetic().state()->need_mod()) X.arithmetic().state()->mod(_giant_value, _giant_value); }
+        void set(int iteration, arithmetic::NumModel& X) override { TaskState::set(iteration); _giant_value = X; }
         void to_NumModel(arithmetic::NumModel& X) override { X = _giant_value; }
         bool read(Reader& reader) override { return TaskState::read(reader) && reader.read(_giant_value); }
         void write(Writer& writer) override { TaskState::write(writer); writer.write(_giant_value); }
@@ -595,9 +595,6 @@ protected:
             X = *(*it);
             model()->carefully()->mul(X, P, P, 0);
         }
-
-        if (_model_state->need_mod())
-            _model_state->mod(result(), result());
     }
 
     arithmetic::Giant& result() { return static_cast<BaseExp::StateValue*>(state())->value(); }

@@ -11,8 +11,6 @@ using namespace arithmetic;
 void LucasVMul::done()
 {
     InputTask::done();
-    if (_model_state->need_mod())
-        _model_state->mod(*result(), *result());
 }
 
 int LucasVMulFast::mul_prime(int prime, int n, int index)
@@ -111,8 +109,6 @@ void LucasVMulFast::init_state(State* state)
     _logging->progress().update(progress(), 0);
     if (state->index() > 0 || _state->iteration() > 0)
         _logging->info("restarting at %.1f%%.\n", 100.0*progress());
-    if (result() != nullptr && _model_state->need_mod())
-        _model_state->mod(*result(), *result());
 }
 
 void LucasVMulFast::setup()
@@ -221,8 +217,6 @@ void LucasUVMul::init_state(State* state)
     _logging->progress().update(progress(), 0);
     if (_state->iteration() > 0)
         _logging->info("restarting at %.1f%%.\n", 100.0*_state->iteration()/iterations());
-    if (result() != nullptr && _model_state->need_mod())
-        _model_state->mod(*result(), *result());
 }
 
 void LucasUVMul::write_state()

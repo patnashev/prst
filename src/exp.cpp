@@ -735,13 +735,7 @@ void StrongCheckMultipointExp::execute()
         model()->carefully()->mul(R(), X(), X(), 0);
         model()->carefully()->sub(X(), D(), X(), 0);
         swap(T, X());
-        tmp = T;
-        if (_model_state->need_mod() && dynamic_cast<StateValue*>(tmp_state))
-            _model_state->mod(tmp, tmp);
-        tmp2 = D();
-        if (_model_state->need_mod() && dynamic_cast<StateValue*>(tmp_state))
-            _model_state->mod(tmp2, tmp2);
-        if (tmp != 0 || tmp2 == 0)
+        if (T != 0 || D() == 0)
         {
             _logging->warning("Gerbicz%s check failed at %.1f%%.\n", !smooth() ? "-Li" : "", 100.0*i/iterations());
             if (_file != nullptr)
@@ -793,15 +787,11 @@ void StrongCheckMultipointExp::execute()
             D() = _tail_inv;
             model()->carefully()->mul(D(), R(), R(), 0);
             tmp = R();
-            if (_model_state->need_mod())
-                _model_state->mod(tmp, tmp);
             if (tmp != static_cast<StateValue*>(_state_recovery.get())->value())
             {
                 R() = _tail;
                 model()->carefully()->mul(D(), R(), R(), 0);
                 tmp2 = R();
-                if (_model_state->need_mod())
-                    _model_state->mod(tmp2, tmp2);
                 if (tmp2 != 1)
                 {
                     _logging->error("Tail calculation error.\n");
