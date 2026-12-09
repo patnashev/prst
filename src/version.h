@@ -4,7 +4,7 @@
 //#define NETPRST
 
 #define PRST_VERSION "15.0"
-#define VERSION_BUILD "2008"
+#define VERSION_BUILD "2026"
 
 inline void print_banner(const std::string& arithmetic_name)
 {
