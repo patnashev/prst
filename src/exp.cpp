@@ -424,7 +424,6 @@ void StrongCheckMultipointExp::init(InputNum* input, ModelState* model_state, Fi
     RUNASSERT(smooth() || _x0 != 0 || !_X0.empty());
     RUNASSERT(!smooth() || (_x0 == 0 && _X0.empty()));
     RUNASSERT(_x0 <= (uint32_t)model_state->arithmetic()->max_const_mulby);
-    RUNASSERT(_points.back().pos > 0);
     BaseExp::init(input, model_state, file, read_state<StrongCheckState>(file), logging, _points.back().pos + (!_tail.empty() ? 1 : 0));
     _state_update_period = MULS_PER_STATE_UPDATE;
     if (smooth() && b() != 2)

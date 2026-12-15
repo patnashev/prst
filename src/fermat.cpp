@@ -61,40 +61,34 @@ uint32_t twopownmodm(uint32_t n, uint32_t m, uint32_t *order, uint32_t *nmodorde
 }
 
 int genProthBase(Giant& k, uint32_t n) {
-    uint32_t Nmodp, kmodp, p, tpnmp, orderp, nmodorderp, kw;
-    int jNp;
+    uint32_t orderp, nmodorderp;
+    int Nmodp, kmodp;
+    int64_t tpnmp;
+    int jNp = 1;
 
     //	Return the least prime p such Jacobi (N, p) = -1
 
-    if (k.size() == 1 && n < 3) {	//	Eliminate some trivial cases
-        kw = k.data()[0];
-        if (n == 1 && kw == 1)
-            return (2);
-        else if (n == 2)
-            return (2);
-        else
-            return (-1);
-    }
+    if (n == 1 && k%4 == 1)	//	Eliminate some trivial cases
+        return (2);
+    else if (n == 2)
+        return (2);
     else {							// General case
-        for (p = 3; p<=2147483647; p += 2) {
-            if (!is_prime(p))
-                continue;
-            kmodp = k%p;
-            if (!kmodp && (n > 1 || p%4 != 3))
-                continue;
-            tpnmp = twopownmodm(n, p, &orderp, &nmodorderp);
-            Nmodp = (kmodp*tpnmp+1)%p;
-            if (!Nmodp) {
-                return (-(int)p);
+        auto p = PrimeIterator::get();
+        for (p++; p != PrimeIterator::max(); p++)
+        {
+            kmodp = k%(*p);
+            if (kmodp)
+            {
+                tpnmp = twopownmodm(n, (uint32_t)(*p), &orderp, &nmodorderp);
+                Nmodp = (int)((kmodp*tpnmp+1)%(*p));
+                if (!Nmodp)
+                    return (-(*p));
+                jNp = jacobi(Nmodp, (*p));
             }
-            if ((jNp = jacobi(Nmodp, p)) > 1) {
-                return (-jNp);
-            }
-            if (n == 1 && p%4 == 3)
+            if (n == 1 && (*p)%4 == 3)
                 jNp = -jNp;
-            if (jNp != -1)
-                continue;
-            return (p);
+            if (jNp == -1)
+                return (*p);
         }
         return (-1);
     }
