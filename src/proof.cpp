@@ -681,11 +681,15 @@ void ProofBuild::execute()
     if (state() == nullptr)
     {
         X = _proof->r_0();
-        _state.reset(new Proof::State(0, X, std::move(_proof->r_count()), std::move(a_power)));
+        Y = _proof->r_count();
+        _state.reset(new Proof::State(0, X, Y, std::move(a_power)));
+        _proof->r_count().arithmetic().free(_proof->r_count());
     }
     else
+    {
         X = state()->X();
-    Y = state()->Y();
+        Y = state()->Y();
+    }
     a_power = state()->exp();
     h = state()->h();
 

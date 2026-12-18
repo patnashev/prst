@@ -391,6 +391,11 @@ void Fermat::run(arithmetic::ModelState* model_state, File& file_checkpoint, Fil
 
     _task->run();
 
+    if (*_task->result() <= 0 || *_task->result() >= model_state->N())
+    {
+        logging.error("The result is out of range.\n");
+        throw TaskAbortException();
+    }
     if (_task_fermat_simple)
     {
         _task_fermat_simple->init_giant(&input, model_state, &logging, *_task->result());
@@ -403,7 +408,7 @@ void Fermat::run(arithmetic::ModelState* model_state, File& file_checkpoint, Fil
     if (type() == PROTH)
     {
         *_task->result() += 1;
-        if (*_task->result() == 0 || *_task->result() == model_state->N())
+        if (*_task->result() == model_state->N())
             _prime = true;
         else
             _res64 = _task->result()->to_res64();
