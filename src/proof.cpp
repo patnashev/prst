@@ -85,6 +85,7 @@ Proof::Proof(int op, int count, InputNum& input, Options& options, File& file_ce
         if (input.c() == 1)
         {
             int security = options.RootOfUnitySecurity ? options.RootOfUnitySecurity.value() : 64;
+            input.expand_factors();
             for (auto it = input.factors().begin(); it != input.factors().end(); it++)
                 if (it->first == 2)
                     exp <<= security;
@@ -94,6 +95,10 @@ Proof::Proof(int op, int count, InputNum& input, Options& options, File& file_ce
                     for (int i = 0; i < it->second && bitlen < security; i++, bitlen += log2factor)
                         exp *= it->first;
                 }
+            if (!input.b_cofactor().empty() && input.b_cofactor().bitlen() < security)
+                exp *= input.b_cofactor();
+            else if (!input.cofactor().empty() && input.cofactor().bitlen() < security)
+                exp *= input.cofactor();
         }
         else
         {
@@ -430,7 +435,7 @@ void Proof::run(arithmetic::ModelState* model_state, File& file_checkpoint, File
 
 void Proof::run(arithmetic::ModelState* model_state, Logging& logging, Giant* X)
 {
-    if (_taskRoot && X != nullptr)
+    if (_taskRoot && X != nullptr && *X != 1)
     {
         _taskRoot->init_giant(&input, model_state, &logging, std::move(*X));
         _taskRoot->run();

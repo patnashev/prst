@@ -480,7 +480,6 @@ void MorrisonGeneric::run(arithmetic::ModelState* model_state, File& file_checkp
     while (!_prime && _res64.empty() && _factor.empty())
     {
         _success = false;
-        _res64 = "";
         logging.set_prefix(input.display_text() + " ");
         if (_done > 1)
             logging.info("Restarting with %.1f%% of factors tested.\n", std::floor(_done.bitlen()/pct_bitlen)/10.0);

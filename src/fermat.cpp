@@ -429,7 +429,7 @@ void Fermat::run(arithmetic::ModelState* model_state, File& file_checkpoint, Fil
         primality_result(logging);
 
     if (proof != nullptr)
-        proof->run(model_state, logging, _success ? nullptr : _task->result());
+        proof->run(model_state, logging, _task->result());
 
     if (type() != POCKLINGTON)
     {

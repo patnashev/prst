@@ -319,8 +319,6 @@ void PocklingtonGeneric::create_tasks(InputNum& input, Logging& logging, arithme
 
 void PocklingtonGeneric::run(ModelState* model_state, File& file_checkpoint, File& file_recoverypoint, Logging& logging)
 {
-    _success = false;
-    _res64 = "";
     logging.info("Pocklington test of %s, a = %d.\n", input.display_text().data(), _a);
     if (_options.information_only)
         throw TaskAbortException();
@@ -351,6 +349,7 @@ void PocklingtonGeneric::run(ModelState* model_state, File& file_checkpoint, Fil
 
     while (!_prime && _res64.empty() && _factor.empty())
     {
+        _success = false;
         logging.set_prefix(input.display_text() + " ");
         if (_done > 1)
             logging.info("Restarting with %.1f%% of factors tested.\n", std::floor(_done.bitlen()/pct_bitlen)/10.0);
